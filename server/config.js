@@ -8,6 +8,14 @@ const DEFAULTS = {
   source: { type: 'xtream', server: '', username: '', password: '', m3uUrl: '' },
   recordDir: path.join(os.homedir(), 'Videos', 'LuxxeTV'),
   downloadDir: path.join(os.homedir(), 'Videos', 'LuxxeTV Downloads'),
+  tvDir: '',                 // TV show downloads; blank = <downloadDir>/TV Shows
+  tvSeasonFolders: true,     // TV Shows/Show/Season 01/...
+  tvNaming: 'standard',      // standard "Show - S01E02 - Title" | short "Show - S01E02" | episode "S01E02 - Title"
+  tvMonitor: 'all',          // default for newly monitored shows (see server/shows.js)
+  tvNewSeasons: 'all',       // all | none: monitor seasons the provider adds later
+  tvSpecials: false,         // monitor season 0 (specials)
+  tvCheckHours: 3,           // how often monitored shows are checked for new episodes
+  tvUnmonitorDeleted: true,  // an episode you delete is not downloaded again
   shrinkGB: 0,               // re-encode downloads larger than this many GB down to about that size (0 = keep original)
   tmdbKey: '',               // themoviedb.org API key (v3) or read access token (v4): release lists + box-office sorting
   tmdbBase: '',              // blank = https://api.themoviedb.org/3 (override for testing)

@@ -454,3 +454,23 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   .stage-top .back,.stage-actions button,.stage-actions a.btn,.stage-actions select{min-height:40px;height:40px}
   .stage-actions{flex-wrap:nowrap;overflow-x:auto;margin-top:4px}
 }
+
+/* ===== TV shows: monitored shows (Sonarr-style), episode status, watched marks ===== */
+.show-row img{width:46px;height:68px;object-fit:cover;border-radius:6px;flex:none;background:var(--ground)}
+.show-row .t{min-width:180px}
+.mon-sum{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mon-sum span{flex:1;min-width:180px;font-size:.875rem}
+.monpanel{display:flex;flex-direction:column;gap:10px;margin:0}
+.monpanel p{margin:0;font-size:.85rem}
+#shActions .mon.on{border-color:var(--accent)}
+.montog{min-width:40px;padding:4px 8px!important;font-size:1rem!important;color:var(--ink2)}
+.montog.on{color:var(--accent)}
+.ep{flex-wrap:wrap}
+.ep .et{flex:1;min-width:130px;display:flex;flex-direction:column;overflow:hidden}
+.ep .et span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.9rem}
+.ep .et small{color:var(--ink2);font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep .et small.err{color:#ff8a8d}
+.ep.have .et small{color:#4ade80}
+.ep.seen .et span{color:var(--ink2)}
+.seenbtn{min-width:40px;padding:4px 8px!important;color:var(--ink2)}
+.seenbtn.on{color:var(--accent)}

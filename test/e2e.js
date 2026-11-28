@@ -288,6 +288,102 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(findMatch({ id: 7, title: 'Whatever', year: 2020 }, [{ tmdb: '7', p: yr('Totally Different Name') }]), 'provider tmdb id match wins');
   ok(!findMatch({ id: 1, title: 'Big Movie', year: 2026 }, [{ p: yr('Big.Movie.2026.HDTS.x264') }]), 'telesync rips skipped');
 
+  // ---- TV shows: own download folder, Sonarr-style monitoring, watch progress ----
+  const tvDir = path.join(tmp, 'tv');
+  const S1 = 'Space Show/Season 01/Space Show - S01E01 - Pilot.mp4';
+  await post('/api/settings', { tvDir }, 'PUT');
+  let ss = await j('/api/shows/7');
+  ok(ss.show === null && Object.values(ss.episodes).every((x) => x.status === 'downloaded' && !x.monitored), 'episodes downloaded before the TV folder moved are still found');
+  ok((await fetch(`${base}/dl?f=${encodeURIComponent('TV Shows/' + S1)}`)).status === 200, 'old TV downloads still play after the folder moved');
+  fs.rmSync(path.join(dlDir, 'TV Shows'), { recursive: true, force: true });
+  ok((await j('/api/shows/7')).episodes['501'].status === 'unmonitored', 'deleted episode no longer counted');
+
+  const waitTv = async (pred) => { let x; for (let i = 0; i < 60; i++) { x = await j('/api/shows/7'); if (pred(x.episodes)) break; await sleep(250); } return x; };
+  let add = await post('/api/shows', { id: '7', monitor: 'latest' });
+  ok(add.monitor === 'latest' && add.seasons['1'] === false && add.seasons['2'] === true && add.queued === 1, 'monitor latest season: only season 2 queued');
+  ss = await waitTv((e) => e['601'].status === 'downloaded');
+  ok(ss.episodes['601'].status === 'downloaded' && ss.episodes['501'].status === 'unmonitored' && ss.show.counts.downloaded === 1,
+    'monitored episode downloaded; unmonitored ones left alone');
+  ok(fs.existsSync(path.join(tvDir, 'Space Show', 'Season 02', 'Space Show - S02E01 - Return.mkv')), 'episodes saved in the TV show folder');
+  ok(!fs.existsSync(path.join(dlDir, 'TV Shows')), 'nothing written to the movie download folder');
+  d = await j('/api/downloads');
+  ok(d.files.some((f) => f.rel === 'TV Shows/Space Show/Season 02/Space Show - S02E01 - Return.mkv') && d.jobs.some((x) => x.origin === 'shows'), 'TV folder listed under Downloads; job marked as from a monitored show');
+  ok((await fetch(`${base}/dl?f=${encodeURIComponent('TV Shows/../../config.json')}`)).status === 404 && (await fetch(`${base}/dl?f=${encodeURIComponent('TV Shows/../dl/x')}`)).status === 404, 'TV folder path traversal blocked');
+
+  // the provider adds an episode to season 2 and a whole new season 3
+  mock.episodes[2].push({ id: '602', episode_num: 2, title: 'Drift', season: 2, container_extension: 'mp4' });
+  mock.episodes[3] = [{ id: '701', episode_num: 1, title: 'New Dawn', season: 3, container_extension: 'mp4' }];
+  const tvChk = await post('/api/shows/check', {});
+  ok(tvChk.queued === 2 && tvChk.lastCheck > 0, 'check finds the new episode and the new season');
+  ss = await waitTv((e) => e['602'].status === 'downloaded' && e['701'].status === 'downloaded');
+  ok(ss.episodes['602'].status === 'downloaded' && ss.episodes['701'].status === 'downloaded' && ss.episodes['502'].status === 'unmonitored', 'new episodes downloaded automatically');
+  ok((await post('/api/shows/check', {})).queued === 0, 'nothing queued twice');
+
+  // a different naming format does not hide episodes downloaded under the old one
+  await post('/api/settings', { tvNaming: 'short', tvSeasonFolders: false }, 'PUT');
+  ss = await j('/api/shows/7');
+  ok(['601', '602', '701'].every((k) => ss.episodes[k].status === 'downloaded'), 'naming change: downloaded episodes still found');
+  await post('/api/settings', { tvNaming: 'standard', tvSeasonFolders: true }, 'PUT');
+
+  // deleting a downloaded episode does not bring it back (Sonarr: unmonitor deleted episodes)
+  await j('/api/downloads/file?f=' + encodeURIComponent('TV Shows/Space Show/Season 03/Space Show - S03E01 - New Dawn.mp4'), { method: 'DELETE' });
+  ok((await post('/api/shows/check', {})).queued === 0, 'deleted episode not downloaded again');
+  ss = await j('/api/shows/7');
+  ok(ss.episodes['701'].monitored === false && ss.episodes['701'].status === 'unmonitored', 'deleted episode is unmonitored');
+
+  // switching one episode on downloads it; switching a season off stops new episodes there
+  const one = await j('/api/shows/7/episode/501', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"on":true}' });
+  ok(one.queued === 1, 'monitoring one episode queues it');
+  ss = await waitTv((e) => e['501'].status === 'downloaded');
+  ok(ss.episodes['501'].status === 'downloaded' && ss.episodes['501'].playable && ss.episodes['501'].file === 'TV Shows/' + S1, 'episode downloaded and playable from the PC');
+  const off = await j('/api/shows/7/season/2', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"on":false}' });
+  ok(off.seasons['2'] === false, 'season unmonitored');
+  mock.episodes[2].push({ id: '603', episode_num: 3, title: 'Late', season: 2, container_extension: 'mp4' });
+  await post('/api/shows/check', { id: '7' });
+  ok((await j('/api/shows/7')).episodes['603'].status === 'unmonitored', 'new episode in an unmonitored season is skipped');
+
+  // every Sonarr preset, applied without searching
+  const preset = async (monitor, extra = {}) => { await post('/api/shows/7', { monitor, search: false, ...extra }, 'PUT'); const e = (await j('/api/shows/7')).episodes; return ['501', '502', '601', '602', '603', '701'].filter((k) => e[k].monitored).join(); };
+  ok(await preset('all') === '501,502,601,602,603,701', 'preset: all episodes');
+  ok(await preset('future') === '', 'preset: future episodes (none of the current ones)');
+  ok(await preset('missing') === '502,603,701', 'preset: missing episodes (the ones not on disk)');
+  ok(await preset('existing') === '501,502,601,602,603,701' && (await j('/api/shows/7')).show.seasons['3'] === false, 'preset: existing episodes, new ones not monitored');
+  ok(await preset('pilot') === '501', 'preset: pilot');
+  ok(await preset('first') === '501,502', 'preset: first season');
+  ok(await preset('latest') === '701', 'preset: latest season');
+  ok(await preset('recent') === '601,602,603,701', 'preset: recent (old air dates skipped, unknown dates kept)');
+  ok(await preset('none') === '', 'preset: none');
+  mock.episodes[4] = [{ id: '801', episode_num: 1, title: 'Four', season: 4, container_extension: 'mp4' }];
+  await post('/api/shows/7', { monitor: 'future', newSeasons: 'none' }, 'PUT');
+  await post('/api/shows/check', { id: '7' });
+  ok((await j('/api/shows/7')).episodes['801'].monitored === false, 'new season skipped when "monitor new seasons" is off');
+  delete mock.episodes[4];
+  const ml = await j('/api/shows');
+  ok(ml.items.length === 1 && ml.items[0].counts.total === 7 && ml.status.everyHours === 3 && ml.options.monitor.pilot, 'my shows list with counts, schedule and options');
+  ok((await post('/api/shows', { id: '999' })).error, 'unknown show rejected');
+
+  // naming and season folders (Settings → tv shows)
+  await post('/api/settings', { tvSeasonFolders: false, tvNaming: 'episode' }, 'PUT');
+  await post('/api/downloads', { type: 'episode', seriesId: '7', episodeId: '502' });
+  ss = await waitTv((e) => e['502'].status === 'downloaded');
+  ok(fs.existsSync(path.join(tvDir, 'Space Show', 'S01E02 - Orbit.mp4')), 'episode naming and no season folder');
+  ok(ss.episodes['501'].status === 'downloaded', 'episodes saved under the old naming still recognized');
+  await post('/api/settings', { tvSeasonFolders: true, tvNaming: 'standard' }, 'PUT');
+  ok((await j('/api/settings')).tvDir === tvDir, 'TV folder saved in settings');
+  ok(!(await j('/api/shows/7', { method: 'DELETE' })).error && (await j('/api/shows')).items.length === 0, 'stop monitoring');
+  ok(fs.existsSync(path.join(tvDir, 'Space Show', 'Season 01', 'Space Show - S01E01 - Pilot.mp4')), 'stopping keeps downloaded episodes');
+
+  // where you left off, shared by every device
+  const pg = (k, body) => j('/api/progress/' + k, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let pp = await pg('e-501', { pos: 120, dur: 1500 });
+  ok(pp.pos === 120 && !pp.watched, 'progress saved');
+  pp = await pg('e-501', { pos: 1450, dur: 1500 });
+  ok(pp.watched, 'counted as watched near the end');
+  ok((await pg('e-502', { watched: true })).watched && !(await pg('e-502', { watched: false })).watched, 'mark watched / not watched');
+  const gp = await j('/api/progress?keys=e-501,e-502,m-1,bad');
+  ok(gp['e-501'].pos === 1450 && gp['e-502'] && !gp['m-1'] && !gp.bad, 'progress read back');
+  ok((await fetch(`${base}/api/progress/x-1`, { method: 'PUT' })).status === 400, 'bad progress key rejected');
+
   // version info
   const sys = await j('/api/system');
   ok(sys.version === require('../package.json').version && sys.commit && sys.environment, `version info exposed: ${sys.version} ${sys.commit} ${sys.environment}`);

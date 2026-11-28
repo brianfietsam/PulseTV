@@ -93,6 +93,11 @@
 
   <section id="view-shows" class="view page lib" hidden>
     <h1 class="display">tv shows</h1>
+    <div class="chips" id="tvLists" role="group" aria-label="TV show lists">
+      <button type="button" data-list="library" class="on">On your provider</button>
+      <button type="button" data-list="mine">My shows <span id="tvCount"></span></button>
+    </div>
+    <div id="tvLibrary">
     <div class="libtools">
       <input id="showsQ" type="search" placeholder="search tv shows" aria-label="Search tv shows">
       <select id="showsCat" aria-label="Category"></select>
@@ -101,6 +106,14 @@
     <p id="showsNote" class="muted"></p>
     <div id="showsGrid" class="grid"></div>
     <button type="button" id="showsMore" hidden>show more</button>
+    </div>
+    <div id="tvMine" hidden>
+      <div class="item">
+        <div class="t"><b>Monitored shows</b><div id="tvInfo" class="muted"></div></div>
+        <button type="button" id="tvCheck">check provider now</button>
+      </div>
+      <div id="tvList"></div>
+    </div>
   </section>
 
   <!-- ============ DOWNLOADS ============ -->
@@ -204,7 +217,7 @@
       </div>
 
       <h2>movies &amp; tv shows</h2>
-      <label>Download folder
+      <label>Download folder (movies)
         <span class="row"><input id="sDlDir"><button type="button" id="browseDl" hidden>browse…</button></span>
       </label>
       <label>Downloaded file size
@@ -219,6 +232,25 @@
         <span class="row"><input id="sMovieDir"><button type="button" id="browseMovies" hidden>browse…</button></span>
       </label>
       <label>Check provider for watched movies every (hours) <input id="sMovieHrs" type="number" min="0.25" max="48" step="0.25"></label>
+
+      <h2>tv shows</h2>
+      <label>TV show download folder (blank = Download folder\TV Shows)
+        <span class="row"><input id="sTvDir"><button type="button" id="browseTv" hidden>browse…</button></span>
+      </label>
+      <label class="chk"><input id="sTvSeasonF" type="checkbox"><span>Season folders (Show\Season 01\…)</span></label>
+      <label>Episode file names
+        <select id="sTvNaming">
+          <option value="standard">Show - S01E02 - Episode Title</option>
+          <option value="short">Show - S01E02</option>
+          <option value="episode">S01E02 - Episode Title</option>
+        </select>
+      </label>
+      <p class="muted">Applies to new downloads. Episodes you already have keep their names and are still recognized.</p>
+      <label>Monitor for newly added shows <select id="sTvMonitor"></select></label>
+      <label>Monitor new seasons <select id="sTvNewSeasons"></select></label>
+      <label class="chk"><input id="sTvSpecials" type="checkbox"><span>Monitor specials (season 0)</span></label>
+      <label class="chk"><input id="sTvUnmonDel" type="checkbox"><span>Don’t download an episode again after you delete it</span></label>
+      <label>Check provider for new episodes every (hours) <input id="sTvHrs" type="number" min="0.25" max="48" step="0.25"></label>
 
       <h2>web player</h2>
       <label>Live stream quality
@@ -297,5 +329,6 @@
 <script src="app.js"></script>
 <script src="vod.js"></script>
 <script src="releases.js"></script>
+<script src="shows.js"></script>
 </body>
 </html>

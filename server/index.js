@@ -15,6 +15,8 @@ const { findFfmpeg, listEncoders } = require('./ffmpeg');
 const { Tmdb } = require('./tmdb');
 const { Vod, findMatch } = require('./vod');
 const { Watchlist } = require('./watchlist');
+const { Shows, MONITOR, NEW_SEASONS } = require('./shows');
+const { Progress } = require('./progress');
 const { buildInfo } = require('./version');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -40,6 +42,9 @@ async function start({ dataDir, port }) {
   const vod = new Vod({ cfg, sources, tmdb, dataDir });
   const downloads = new Downloads({ cfg, vod, dataDir, getFfmpeg });
   const watchlist = new Watchlist({ cfg, dataDir, tmdb, vod, sources });
+  const shows = new Shows({ cfg, dataDir, vod, downloads });
+  const progress = new Progress(dataDir);
+  downloads.onFinished = (job) => shows.downloaded(job);
   watchlist.onDone = (file) => downloads.queueShrink(file);
   watchlist.onRemove = (file) => downloads.forget(file);
   downloads.onShrunk = (from, to) => watchlist.relocate(from, to);
@@ -202,7 +207,7 @@ async function start({ dataDir, port }) {
     res.json({ queued: jobs.length, jobs });
   }));
   app.get('/api/downloads', (req, res) => res.json({
-    jobs: downloads.list(), files: downloads.files(), partials: downloads.partials(watchlist.partFiles()), free: downloads.freeSpace(),
+    jobs: downloads.list(), files: downloads.files(), partials: downloads.partials(watchlist.partFiles()), free: downloads.freeSpace(), freeTv: downloads.freeSpaceTv(),
     watch: watchlist.list().filter((w) => ['queued', 'downloading', 'failed'].includes(w.status)),   // shown in the same queue
   }));
   app.post('/api/downloads/shrink', wrap(async (req, res) => {
@@ -226,6 +231,31 @@ async function start({ dataDir, port }) {
     if (!f) return res.status(404).end();
     if (req.query.download) return res.download(f);
     res.sendFile(f);
+  });
+
+  // ---- monitored TV shows (Sonarr-style) ----
+  app.get('/api/shows', (req, res) => res.json({ items: shows.list(), status: shows.status(), options: shows.options() }));
+  app.post('/api/shows/check', wrap(async (req, res) => res.json(await shows.check(req.body && req.body.id))));
+  app.get('/api/shows/:id', wrap(async (req, res) => {
+    const show = await vod.series(req.params.id);
+    const s = shows.get(req.params.id);
+    res.json({ show: s ? shows.pub(s, show) : null, episodes: shows.episodes(show), options: shows.options() });
+  }));
+  const showOpts = (b = {}) => ({ monitor: b.monitor, newSeasons: b.newSeasons, specials: b.specials, search: b.search });
+  app.post('/api/shows', wrap(async (req, res) => res.json(await shows.add(req.body.id, showOpts(req.body)))));
+  app.put('/api/shows/:id', wrap(async (req, res) => {
+    if (!shows.get(req.params.id)) return res.status(404).json({ error: 'This show is not monitored' });
+    res.json(await shows.add(req.params.id, showOpts(req.body)));
+  }));
+  app.delete('/api/shows/:id', (req, res) => res.json({ ok: shows.remove(req.params.id) }));
+  app.put('/api/shows/:id/season/:season', wrap(async (req, res) => res.json(await shows.setSeason(req.params.id, req.params.season, !!req.body.on))));
+  app.put('/api/shows/:id/episode/:ep', wrap(async (req, res) => res.json(await shows.setEpisode(req.params.id, req.params.ep, !!req.body.on))));
+
+  // ---- where you left off (shared by every device) ----
+  app.get('/api/progress', (req, res) => res.json(progress.get(String(req.query.keys || '').split(',').filter(Progress.valid).slice(0, 2000))));
+  app.put('/api/progress/:key', (req, res) => {
+    if (!Progress.valid(req.params.key)) return res.status(400).json({ error: 'Bad key' });
+    res.json(progress.set(req.params.key, req.body || {}));
   });
 
   // ---- schedules ----
@@ -361,6 +391,12 @@ async function start({ dataDir, port }) {
     if (p.movieCheckHours !== undefined) p.movieCheckHours = Math.min(48, Math.max(0.25, +p.movieCheckHours || 3));
     delete p.webPasswordSet; delete p.tmdbKeySet;
     if (p.source) delete p.source.passwordSet;
+    if (p.tvCheckHours !== undefined) p.tvCheckHours = Math.min(48, Math.max(0.25, +p.tvCheckHours || 3));
+    if (p.tvNaming !== undefined && !['standard', 'short', 'episode'].includes(p.tvNaming)) p.tvNaming = 'standard';
+    if (p.tvMonitor !== undefined && !(p.tvMonitor in MONITOR)) p.tvMonitor = 'all';
+    if (p.tvNewSeasons !== undefined && !(p.tvNewSeasons in NEW_SEASONS)) p.tvNewSeasons = 'all';
+    for (const k of ['tvSeasonFolders', 'tvSpecials', 'tvUnmonitorDeleted']) if (p[k] !== undefined) p[k] = !!p[k];
+    if (p.tvDir !== undefined) p.tvDir = String(p.tvDir).trim();
     if (p.shrinkGB !== undefined) p.shrinkGB = Math.min(100, Math.max(0, +p.shrinkGB || 0));
     if (p.clearTmdbKey) p.tmdbKey = '';
     delete p.clearTmdbKey;
@@ -388,7 +424,7 @@ async function start({ dataDir, port }) {
   return {
     port: server.address().port, desktopToken, cfg, recorder,
     async shutdown() {
-      scheduler.shutdown(); live.shutdown(); downloads.shutdown(); watchlist.shutdown();
+      scheduler.shutdown(); live.shutdown(); downloads.shutdown(); watchlist.shutdown(); shows.shutdown(); progress.shutdown();
       await recorder.stopAll();
       server.close();
     },

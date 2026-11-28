@@ -118,28 +118,7 @@ async function openSheet(v, it) {
       ['Category', m.category], ['Your copy', `${m.providerName} (${m.ext.toUpperCase()})`], ['Trailer', trailerLink(m.trailer)]]);
     return;
   }
-  const current = showSheet(it.name, { poster: it.logo, meta });
-  $('#shBody').append(el('div', { className: 'muted', textContent: 'loading seasons…' }));
-  try {
-    const s = await api('/api/vod/series/' + encodeURIComponent(it.id));
-    if (!current()) return;      // user closed it or opened something else meanwhile
-    const total = s.seasons.reduce((n, x) => n + x.episodes.length, 0);
-    $('#shPlot').textContent = s.plot;
-    sheetFacts([['Genre', s.genres], ['Director', s.director], ['Cast', s.cast]]);
-    $('#shMeta').textContent = [...meta, `${s.seasons.length} seasons`, `${total} episodes`].filter(Boolean).join(' · ');
-    const flat = s.seasons.flatMap((se) => se.episodes.map((e) => ({ ...e, season: se.season })));
-    const watch = (e) => { sheetClose(); playEpisode(it, flat, e); };
-    $('#shActions').replaceChildren(
-      el('button', { type: 'button', textContent: `⬇ download entire show (${total} episodes)`, onclick: () => { queue({ type: 'series', seriesId: it.id }, it.name); sheetClose(); } }));
-    $('#shBody').replaceChildren(
-      ...s.seasons.map((se) => el('div', { className: 'season' },
-        el('div', { className: 'sh' }, el('b', { textContent: `Season ${se.season} · ${se.episodes.length} episodes` }),
-          el('button', { type: 'button', textContent: '⬇ season', onclick: () => queue({ type: 'season', seriesId: it.id, season: se.season }, `${it.name} season ${se.season}`) })),
-        ...se.episodes.map((e) => el('div', { className: 'ep' },
-          el('span', { textContent: `${e.num}. ${e.title}`, title: e.title }),
-          el('button', { type: 'button', className: 'solid', textContent: '▶', 'aria-label': 'Watch episode ' + e.num, onclick: () => watch({ ...e, season: se.season }) }),
-          el('button', { type: 'button', textContent: '⬇', 'aria-label': 'Download episode ' + e.num, onclick: () => queue({ type: 'episode', seriesId: it.id, episodeId: e.id }, `${it.name} S${se.season}E${e.num}`) }))))));
-  } catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); }
+  return openShowSheet(it, meta);
 }
 
 /* ---------- downloads ---------- */
@@ -148,7 +127,7 @@ const DL_ORDER = { downloading: 0, shrinking: 1, queued: 2, 'shrink-queued': 3, 
 const percent = (j) => (j.status === 'shrinking' ? j.progress * 100 : j.total ? Math.min(100, j.bytes / j.total * 100) : 0);
 function dlInfo(j) {
   const size = `${fmtSize(j.bytes)}${j.total ? ' of ' + fmtSize(j.total) : ''}`;
-  const from = j.watchlist ? 'watchlist · ' : '';
+  const from = j.watchlist ? 'watchlist · ' : j.origin === 'shows' ? 'monitored show · ' : '';
   if (j.status === 'downloading') return `${from}downloading ${j.total ? Math.floor(percent(j)) + '% · ' : ''}${size}`;
   if (j.status === 'queued') return from + 'waiting in the queue';
   if (j.status === 'shrink-queued') return `downloaded (${fmtSize(j.bytes)}) · waiting to shrink`;
@@ -195,7 +174,8 @@ async function loadDownloads() {
   const queueList = [...d.jobs.filter(running).reverse(), ...watched, ...d.jobs.filter((j) => !running(j))]
     .sort((a, b) => DL_ORDER[a.status] - DL_ORDER[b.status]);
   const active = queueList.some(running);
-  $('#dlSpace').textContent = d.free == null ? '' : `${fmtSize(d.free)} free on the download drive`;
+  $('#dlSpace').textContent = d.free == null ? '' : d.freeTv != null && Math.abs(d.freeTv - d.free) > 1e8
+    ? `${fmtSize(d.free)} free for movies · ${fmtSize(d.freeTv)} free for tv shows` : `${fmtSize(d.free)} free on the download drive`;
   // Rebuild only when something starts, stops or disappears; otherwise just update the numbers so taps are not lost.
   const sig = JSON.stringify([queueList.map((j) => [j.id, j.status]), d.partials, d.files.map((f) => [f.rel, f.size, f.shrinkable])]);
   if (sig === dlSig && $('#dlJobs').children.length) {
@@ -239,30 +219,79 @@ function renderDownloads(d, queueList) {
 $('#dlClear').onclick = async () => { await api('/api/downloads/clear', { method: 'POST' }); loadDownloads(); };
 
 /* ---------- watch in the browser ---------- */
+// Where you left off is saved on the PC (shared by every device) for movies ("m-<id>") and episodes ("e-<id>").
+let prog = null;   // { key, ended, lastSave }
+const hms = (t) => { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+function persistProgress() {
+  const p = prog;
+  if (!p || !(video.currentTime > 5 || p.ended)) return;
+  const dur = Number.isFinite(video.duration) ? video.duration : 0;
+  const body = { pos: Math.floor(video.currentTime), dur: Math.floor(dur) };
+  if (p.ended) body.watched = true;
+  p.lastSave = Date.now();
+  api('/api/progress/' + p.key, { method: 'PUT', body }).catch(() => {});
+}
+window.saveProgress = () => { persistProgress(); prog = null; };   // called by stopVideo()
+
+// Hook the player up to progress saving; resume where this was left (only where the file is seekable).
+function trackProgress(key, seekable, onEnded) {
+  prog = { key, ended: false, lastSave: Date.now() };
+  const mine = prog;
+  video.ontimeupdate = () => { if (prog === mine && Date.now() - mine.lastSave > 15000) persistProgress(); };
+  video.onpause = () => { if (prog === mine && !video.ended) persistProgress(); };
+  video.onended = () => { if (prog !== mine) return; mine.ended = true; persistProgress(); if (onEnded) onEnded(); };
+  if (!seekable) return;
+  api('/api/progress?keys=' + key).then((r) => {
+    const p = r[key];
+    if (prog !== mine || !p || p.watched || p.pos < 15 || (p.dur && p.pos > p.dur * 0.95)) return;   // nearly finished: start over
+    const seek = () => { if (prog === mine && video.currentTime < 5) { video.currentTime = p.pos; toast('Resuming at ' + hms(p.pos)); } };
+    if (video.readyState >= 1) seek(); else video.onloadedmetadata = seek;
+  }).catch(() => {});
+}
+
 // Plain mp4/webm is streamed straight from the provider (seekable). Anything else, or anything the browser
 // rejects, is converted to H.264/AAC HLS by ffmpeg on the PC. "no sound?" switches to the converted stream manually.
-function playVod(key, ext, title, extraActions = []) {
+// opts.local: a downloaded copy (played from the PC, no provider connection); opts.onEnded: what to do afterwards.
+function playVod(key, ext, title, extraActions = [], opts = {}) {
   const q = ext ? '?ext=' + encodeURIComponent(ext) : '';
-  const direct = `/vodplay/${key}/direct${q}`, hlsUrl = `/vodplay/${key}/index.m3u8${q}`;
+  const direct = opts.local || `/vodplay/${key}/direct${q}`, hlsUrl = `/vodplay/${key}/index.m3u8${q}`;
   stageChan = null;
   let converted = false;
   const convert = (why) => {
     if (converted) return;
     converted = true;
     attach(hlsUrl);
+    trackProgress(key, false, opts.onEnded);
     $('#stStatus').textContent = why;
     video.onerror = () => { $('#stStatus').textContent = 'This video could not be played or converted.'; };
   };
   const convBtn = el('button', { type: 'button', textContent: "no sound / won't play?", title: 'Convert for the browser', onclick: () => convert('Converting for your browser… the first picture takes up to 30 seconds.') });
-  const direct_ok = /^(mp4|m4v|webm)$/i.test(ext || '');
-  openStage(title, [...extraActions, convBtn], direct_ok ? direct : hlsUrl);
+  const restart = el('button', { type: 'button', textContent: '⟲ start over', onclick: () => { video.currentTime = 0; video.play().catch(() => {}); } });
+  const direct_ok = !!opts.local || /^(mp4|m4v|webm)$/i.test(ext || '');
+  openStage(title, [...extraActions, restart, convBtn], direct_ok ? direct : hlsUrl);
+  trackProgress(key, direct_ok, opts.onEnded);
   if (direct_ok) video.onerror = () => convert('This file needs converting for the browser… the first picture takes up to 30 seconds.');
   else { converted = true; $('#stStatus').textContent = 'Converting for your browser… the first picture takes up to 30 seconds.'; }
 }
 
+// flat: every episode in order (with .season, and .file when a playable downloaded copy exists).
+let nextTimer = null;
 function playEpisode(show, flat, e) {
+  clearInterval(nextTimer);
   const i = flat.findIndex((x) => x.id === e.id);
-  const next = flat[i + 1];
-  const label = `${show.name} S${e.season}E${e.num}${e.title ? ' · ' + e.title : ''}`;
-  playVod('e-' + e.id, e.ext, label, next ? [el('button', { type: 'button', textContent: '▶ next episode', onclick: () => playEpisode(show, flat, { ...next }) })] : []);
+  const ep = flat[i] || e, next = flat[i + 1];
+  const label = `${show.name} S${ep.season}E${ep.num}${ep.title ? ' · ' + ep.title : ''}`;
+  const onEnded = next ? () => {
+    let n = 8;
+    const tick = () => {
+      if ($('#stage').hidden || !video.ended) return clearInterval(nextTimer);
+      if (n <= 0) { clearInterval(nextTimer); return playEpisode(show, flat, next); }
+      $('#stStatus').replaceChildren(`Next: S${next.season}E${next.num}${next.title ? ' · ' + next.title : ''} in ${n--} s `,
+        el('button', { type: 'button', textContent: 'cancel', onclick: () => { clearInterval(nextTimer); $('#stStatus').textContent = ''; } }));
+    };
+    tick(); nextTimer = setInterval(tick, 1000);
+  } : null;
+  playVod('e-' + ep.id, ep.ext, label,
+    next ? [el('button', { type: 'button', textContent: '▶ next episode', onclick: () => playEpisode(show, flat, next) })] : [],
+    { local: ep.file ? `/dl?f=${encodeURIComponent(ep.file)}` : null, onEnded });
 }

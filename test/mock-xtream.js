@@ -121,9 +121,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
       if (a === 'get_vod_info') return res.end(JSON.stringify({ info: { plot: 'The provider plot.', cast: 'Provider Cast', genre: 'Drama', duration_secs: 5400, movie_image: '' } }));
       if (a === 'get_series_categories') return res.end(JSON.stringify([{ category_id: '20', category_name: 'Sci-Fi' }]));
       if (a === 'get_series') return res.end(JSON.stringify([{ series_id: 7, name: 'Space Show (2021)', category_id: '20', cover: '', rating_5based: 4, last_modified: '1700000000' }]));
-      if (a === 'get_series_info') return res.end(JSON.stringify({ info: { name: 'Space Show', plot: 'Space.' }, episodes: {
-        1: [{ id: '501', episode_num: 1, title: 'Pilot', season: 1, container_extension: 'mp4', info: { duration: '00:00:02' } }, { id: '502', episode_num: 2, title: 'Orbit', season: 1, container_extension: 'mp4' }],
-        2: [{ id: '601', episode_num: 1, title: 'Return', season: 2, container_extension: 'mkv' }] } }));
+      if (a === 'get_series_info') return res.end(JSON.stringify(u.searchParams.get('series_id') === '7' ? { info: { name: 'Space Show', plot: 'Space.' }, episodes: srv.episodes } : { seasons: [], info: [], episodes: [] }));
       return res.end('{}');
     }
     if (u.pathname.startsWith('/movie/u/p/') || u.pathname.startsWith('/series/u/p/')) {
@@ -186,6 +184,9 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
     }
     res.statusCode = 404; res.end();
   });
+  srv.episodes = {        // mutable: tests add episodes and seasons to see monitored shows pick them up
+    1: [{ id: '501', episode_num: 1, title: 'Pilot', season: 1, container_extension: 'mp4', info: { duration: '00:00:02', air_date: '2021-01-05' } }, { id: '502', episode_num: 2, title: 'Orbit', season: 1, container_extension: 'mp4', info: { air_date: '2021-01-12' } }],
+    2: [{ id: '601', episode_num: 1, title: 'Return', season: 2, container_extension: 'mkv' }] };
   srv.vod = vod; srv.releases = releases; srv.hits = hits; srv.ranges = ranges;
   return new Promise((r) => srv.listen(port, '127.0.0.1', () => r(srv)));
 }
