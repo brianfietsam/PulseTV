@@ -6,8 +6,8 @@ const { execFileSync } = require('child_process');
 
 let commit = process.env.GITHUB_SHA || '';
 if (!commit) { try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { commit = 'unknown'; } }
-// LUXXETV_WEBSITE: the web app this build talks to and updates from (e.g. https://luxxetv-dev.web.app).
-// LUXXETV_ENV: shown in Settings → About (Development / Production).
+// LUXXETV_WEBSITE: the web app this build talks to and updates from (e.g. https://luxxetv.web.app).
+// LUXXETV_ENV: shown in Settings → About (e.g. Production).
 const website = (process.env.LUXXETV_WEBSITE || '').trim().replace(/\/+$/, '');
 if (website && !/^https:\/\//.test(website)) { console.error('LUXXETV_WEBSITE must be an https:// address'); process.exit(1); }
 const info = { commit: commit.slice(0, 7), buildDate: new Date().toISOString(), website, environment: process.env.LUXXETV_ENV || '' };

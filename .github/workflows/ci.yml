@@ -1,7 +1,10 @@
 name: CI
 
-# Pull requests; pushes to main run this as part of "Deploy LuxxeTV > Dev".
+# Every pull request and every push to main: test and build only. Nothing is deployed here;
+# releases are manual (Actions → Release LuxxeTV).
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:

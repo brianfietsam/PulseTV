@@ -1,0 +1,148 @@
+name: Release LuxxeTV
+
+# Manual release to the single LuxxeTV Firebase project. Nothing deploys on push.
+#   1. runs the full CI suite on the chosen ref
+#   2. builds the Windows server installer pointing at the LuxxeTV website
+#   3. builds the web app with that installer + update feed (/downloads/server/latest.yml)
+#   4. deploys Hosting + Firestore rules, then smoke-tests the live site
+# Installed servers then update themselves from the new latest.yml when idle.
+#
+# Repository settings (Settings → Secrets and variables → Actions):
+#   variable FIREBASE_PROJECT           e.g. luxxetv
+#   secret   FIREBASE_SERVICE_ACCOUNT   service-account JSON key for that project
+#   optional variable LUXXETV_WEBSITE   custom domain (default https://<project>.web.app)
+# See docs/DEPLOY.md. Add required reviewers to the "production" environment for an approval step.
+
+on:
+  workflow_dispatch:
+    # Releases the branch picked in "Use workflow from" (normally main), at its current commit.
+    inputs:
+      confirm:
+        description: 'Type RELEASE to deploy'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  config:
+    name: Check release settings
+    runs-on: ubuntu-latest
+    outputs:
+      project: ${{ steps.c.outputs.project }}
+      website: ${{ steps.c.outputs.website }}
+      version: ${{ steps.c.outputs.version }}
+      sha: ${{ steps.c.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          PROJECT: ${{ vars.FIREBASE_PROJECT }}
+          WEB: ${{ vars.LUXXETV_WEBSITE }}
+          HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        run: |
+          [ "$CONFIRM" = "RELEASE" ] || { echo "::error::Type RELEASE to confirm."; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || echo "::warning::Releasing $GITHUB_REF, not main."
+          [ -n "$PROJECT" ] || { echo "::error::Set the FIREBASE_PROJECT repository variable (docs/DEPLOY.md)."; exit 1; }
+          [ "$HAS_KEY" = "true" ] || { echo "::error::Add the FIREBASE_SERVICE_ACCOUNT secret (docs/DEPLOY.md)."; exit 1; }
+          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
+          echo "website=${WEB:-https://$PROJECT.web.app}" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"   # the same commit the ci job tests
+
+  ci:
+    needs: config
+    uses: ./.github/workflows/ci.yml
+
+  installer:
+    name: Windows server installer
+    needs: [config, ci]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.config.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Build installer
+        env:
+          LUXXETV_WEBSITE: ${{ needs.config.outputs.website }}
+          LUXXETV_ENV: Production
+        run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+          retention-days: 90
+
+  deploy:
+    name: Deploy to Firebase
+    needs: [config, installer]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ needs.config.outputs.website }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.config.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - uses: actions/download-artifact@v4
+        with: { name: installer, path: installer }
+      - name: Build web app with installer + update feed
+        env:
+          LUXXETV_ENV: Production
+          LUXXETV_INSTALLER_DIR: installer
+          LUXXETV_REQUIRE_INSTALLER: '1'
+          GITHUB_SHA: ${{ needs.config.outputs.sha }}
+        run: node scripts/build-web.js
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Deploy hosting + Firestore rules
+        env:
+          PROJECT: ${{ needs.config.outputs.project }}
+          VERSION: ${{ needs.config.outputs.version }}
+          SHA: ${{ needs.config.outputs.sha }}
+        run: npx --yes firebase-tools@13.35.1 deploy --only hosting,firestore --project "$PROJECT" --non-interactive --message "release $VERSION (${SHA::7})"
+      - name: Smoke test
+        env:
+          SITE: ${{ needs.config.outputs.website }}
+          PROJECT: ${{ needs.config.outputs.project }}
+          VERSION: ${{ needs.config.outputs.version }}
+          SHA: ${{ needs.config.outputs.sha }}
+        run: bash scripts/smoke.sh "$SITE" "$PROJECT" "$VERSION" "${SHA::7}"
+      - name: Summary
+        env:
+          SITE: ${{ needs.config.outputs.website }}
+          VERSION: ${{ needs.config.outputs.version }}
+          SHA: ${{ needs.config.outputs.sha }}
+        run: |
+          {
+            echo "## LuxxeTV $VERSION released"
+            echo "- Web app: $SITE"
+            echo "- Server installer: $SITE/downloads/server/LuxxeTV-Server-Setup-$VERSION.exe"
+            echo "- Commit: ${SHA::7}"
+            echo "- Installed servers update themselves from $SITE/downloads/server/latest.yml when idle."
+          } >> "$GITHUB_STEP_SUMMARY"

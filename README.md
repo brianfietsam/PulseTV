@@ -55,7 +55,7 @@ The server checks every minute that its public address still reaches it and rest
 ## Updates
 - The **Windows server** checks `<website>/downloads/server/latest.yml` every 4 hours, downloads a newer installer in the background and installs it silently **when nothing is recording, about to record (15 min), playing, or shrinking a file**. It restarts on its own. Admins see the status under Settings → updates and can *install now* or turn automatic installs off.
 - A **headless server** (`npm run serve`) reports new versions in the same place with a download link.
-- The installer on the website is the one CI built for that environment, so Development servers follow the Development site and Production servers follow Production.
+- The installer on the website is built by the *Release LuxxeTV* workflow for that site, so installed servers always update from the site they were downloaded from.
 
 ## Features
 - Xtream Codes (server/user/pass) or M3U URL; category filter, search, EPG now/next
@@ -106,7 +106,7 @@ npm run dist          # Windows installer + update feed -> dist/ (set LUXXETV_WE
 cd firebase && npm ci && npm run test:rules   # Firestore security rules on the emulator (needs Java)
 ```
 
-Deployment (Firebase projects, GitHub Actions, Development → Production promotion): **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+Deployment (one Firebase project, manual releases with GitHub Actions): **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 ## On your home network
 The server still serves the same UI itself at `http://<PC-IP>:8484/` (no sign-in needed on the LAN unless you set a web password), and the Windows app opens it in its own window.
@@ -117,7 +117,7 @@ The web app is a PWA: on the Firebase address (https) use **Settings → install
 - Tesla only plays video while parked. Pick a lower *Live stream quality* (480p/720p) on cellular.
 
 ## Version
-The server's version, git commit, environment (Development / Production) and build date are shown in **Settings → About**; the web app's own build is in `/version.json`. `npm run dist` stamps the commit, build date, environment and website into the installer.
+The server's version, git commit, environment (Production for released builds) and build date are shown in **Settings → About**; the web app's own build is in `/version.json`. `npm run dist` stamps the commit, build date, environment and website into the installer.
 
 ## Notes
 - Config/schedules live in `%APPDATA%\luxxetv` (`remote.json` holds the server's cloud identity and paired accounts). Live HLS temp files are in the system temp folder and deleted 30 s after you stop watching.
