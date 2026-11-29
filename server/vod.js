@@ -314,10 +314,11 @@ class Vod {
   }
 
   // Season -> episode list for one series (cached briefly).
-  async series(id) {
+  // force: skip the cache (monitored shows checking for new episodes).
+  async series(id, force = false) {
     id = String(id);
     const hit = this.info.get(id);
-    if (hit && Date.now() - hit.at < INFO_TTL) return hit.v;
+    if (!force && hit && Date.now() - hit.at < INFO_TTL) return hit.v;
     this._requireXtream();
     const base = (await this.ensure('series')).byId.get(id);
     const j = await this.sources._json('get_series_info', `&series_id=${encodeURIComponent(id)}`);
@@ -332,6 +333,8 @@ class Vod {
         bySeason.get(season).push({
           id: String(e.id), num: num(e.episode_num), title: e.title || '', ext: e.container_extension || 'mp4',
           duration: (e.info && (e.info.duration || e.info.duration_secs)) || '',
+          airDate: String((e.info && (e.info.air_date || e.info.releasedate || e.info.release_date)) || e.air_date || '').slice(0, 10),
+          added: num(e.added), plot: String((e.info && e.info.plot) || '').slice(0, 600),
         });
       });
     });
@@ -343,6 +346,9 @@ class Vod {
     this.info.set(id, { at: Date.now(), v });
     return v;
   }
+
+  // Last episode list fetched for a show (any age), or null. Never touches the network.
+  cachedSeries(id) { const hit = this.info.get(String(id)); return hit ? hit.v : null; }
 
   // Credentials are only ever resolved server-side.
   movieUrl(m) { return this.sources.vodUrl(m.id, m.ext); }

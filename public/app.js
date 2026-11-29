@@ -3,7 +3,12 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
-  const e = Object.assign(document.createElement(tag), props);
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    // aria-*/data-* are attributes, not properties: Object.assign would silently drop them for screen readers.
+    if (/^(aria|data)-/.test(k)) { if (v != null && v !== false) e.setAttribute(k, v === true ? 'true' : String(v)); else if (k.startsWith('aria-') && v === false) e.setAttribute(k, 'false'); }
+    else e[k] = v;
+  }
   kids.flat().forEach((k) => { if (k != null) e.append(k); });
   return e;
 };
@@ -66,7 +71,7 @@ function setView(v) {
   $('#pivot button.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });   // the phone header scrolls sideways
   if (v === 'guide' && dirtyGuide) { dirtyGuide = false; loadGuide(true); }
   if (v === 'movies') openMovies();
-  if (v === 'shows') openLib(v);
+  if (v === 'shows') openShows();
   if (v === 'downloads') loadDownloads();
   if (v === 'recordings') loadRecordings();
   if (v === 'schedule') loadSchedules();
@@ -286,6 +291,25 @@ setInterval(tickProgress, 30000);
 setInterval(() => { if (view === 'guide' && $('#stage').hidden && $('#menu').hidden && $('#rows').scrollTop < 40) loadGuide(true); }, 10 * 60000);
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => view === 'guide' && loadGuide(true), 300); });
 
+/* ---------- share a channel as an M3U link ---------- */
+async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall through */ }
+  const ta = el('textarea', { value: text, readOnly: true });
+  Object.assign(ta.style, { position: 'fixed', top: '0', left: '0', opacity: '0' });
+  document.body.append(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
+  let done = false;
+  try { done = document.execCommand('copy'); } catch { done = false; }
+  ta.remove();
+  return done;
+}
+async function shareChannel(ch) {
+  try {
+    const r = await api('/api/share/' + encodeURIComponent(ch.id));
+    if (await copyText(r.url)) toast(`Provider link for ${ch.name} copied. It includes your provider login`);
+    else window.prompt('Copy this provider link for ' + ch.name, r.url);   // no clipboard access (plain http on some browsers)
+  } catch (e) { toast(e.message, true); }
+}
+
 /* ---------- action sheet: click, right-click or long-press a program ---------- */
 function closeMenu() { $('#menu').hidden = true; }
 function openMenu(ev, row, p, tile) {
@@ -298,6 +322,7 @@ function openMenu(ev, row, p, tile) {
     el('div', { className: 'muted', textContent: `${row.name} · ${dayLabel(p.s)} ${clock(p.s)} to ${clock(p.e)}${airing ? ' · on now' : ''}` }),
     p.d ? el('p', { textContent: p.d }) : null)];
   if (airing) items.push(act('watch now', 'go', () => playChannel(row)));
+  items.push(act('copy m3u link for ' + row.name, '', () => shareChannel(row)));
   if (existing) items.push(act('cancel this recording', '', () => unschedule(existing, tile)));
   else {
     items.push(act(airing ? 'record from now' : 'record', '', () => schedule(row, p, 'none', tile), true));
@@ -341,7 +366,8 @@ async function unschedule(s, tile) {
 let hls = null, stageChan = null;
 const video = $('#video');
 function stopVideo() {
-  video.onerror = null;
+  if (window.saveProgress) saveProgress();   // movies/episodes: remember where playback stopped
+  video.onerror = video.ontimeupdate = video.onpause = video.onended = video.onloadedmetadata = null;
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute('src'); video.load();
 }
@@ -400,7 +426,8 @@ function playChannel(ch) {
     try { await api('/api/record', { method: 'POST', body: { channelId: ch.id, minutes: +sel.value, title: await nowTitle(ch.id) } }); rec.textContent = '● recording'; toast('Recording ' + ch.name); pollStatus(); }
     catch (e) { toast(e.message, true); }
   };
-  openStage(ch.name, [favBtn, sel, rec,
+  const share = el('button', { type: 'button', textContent: '⧉ copy m3u link', title: 'Copy the provider stream link (includes your provider login)', onclick: () => shareChannel(ch) });
+  openStage(ch.name, [favBtn, share, sel, rec,
     el('button', { type: 'button', textContent: '▲ previous', onclick: () => zap(-1) }),
     el('button', { type: 'button', textContent: '▼ next', onclick: () => zap(1) })],
   `/live/${encodeURIComponent(ch.id)}/index.m3u8`);
@@ -557,10 +584,16 @@ const typeUi = () => { $('#xtreamF').hidden = $('#sType').value !== 'xtream'; $(
 $('#sType').onchange = typeUi;
 if (window.desktop) { $('#browseDl').hidden = false; $('#browseDl').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sDlDir').value = d; }; }
 if (window.desktop) { $('#browse').hidden = false; $('#browse').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sDir').value = d; }; }
+if (window.desktop) { $('#browseTv').hidden = false; $('#browseTv').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sTvDir').value = d; }; }
 if (window.desktop) { $('#browseMovies').hidden = false; $('#browseMovies').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sMovieDir').value = d; }; }
 
 async function loadSettings() {
-  const [c, sys] = await Promise.all([api('/api/settings'), api('/api/system')]);
+  const [c, sys, tv] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/shows').catch(() => null)]);
+  const opts = (sel, map, val) => { if (map) $(sel).replaceChildren(...Object.entries(map).map(([value, textContent]) => el('option', { value, textContent }))); $(sel).value = val; };
+  opts('#sTvMonitor', tv && tv.options.monitor, c.tvMonitor); opts('#sTvNewSeasons', tv && tv.options.newSeasons, c.tvNewSeasons);
+  $('#sTvDir').value = c.tvDir || ''; $('#sTvDir').placeholder = (c.downloadDir || '') + (c.downloadDir && c.downloadDir.includes('/') ? '/' : '\\') + 'TV Shows';
+  $('#sTvSeasonF').checked = c.tvSeasonFolders !== false; $('#sTvNaming').value = c.tvNaming || 'standard';
+  $('#sTvSpecials').checked = !!c.tvSpecials; $('#sTvUnmonDel').checked = c.tvUnmonitorDeleted !== false; $('#sTvHrs').value = c.tvCheckHours;
   $('#sType').value = c.source.type; typeUi();
   $('#sServer').value = c.source.server; $('#sUser').value = c.source.username; $('#sM3u').value = c.source.m3uUrl;
   $('#sPass').placeholder = c.source.passwordSet ? '(saved, leave blank to keep)' : '';
@@ -591,7 +624,7 @@ $('#refresh').onclick = async () => {
     await saveSettings(true);
     const r = await api('/api/refresh', { method: 'POST' });
     $('#refreshMsg').textContent = `✔ ${r.channels} channels in ${r.categories} categories`;
-    await loadRail(); dirtyGuide = true; LIB.movies.init = LIB.shows.init = false;   // movie/show lists reload on next visit
+    await loadRail(); dirtyGuide = true; LIB.movies.init = LIB.shows.init = false; TV.loaded = false;   // movie/show lists reload on next visit
   } catch (e) { $('#refreshMsg').textContent = '✘ ' + e.message; }
 };
 async function saveSettings(quiet) {
@@ -599,6 +632,9 @@ async function saveSettings(quiet) {
     source: { type: $('#sType').value, server: $('#sServer').value.trim(), username: $('#sUser').value.trim(), password: $('#sPass').value, m3uUrl: $('#sM3u').value.trim() },
     downloadDir: $('#sDlDir').value.trim(), tmdbKey: $('#sTmdb').value.trim(), clearTmdbKey: $('#sClearTmdb').checked,
     shrinkGB: +$('#sShrink').value,
+    tvDir: $('#sTvDir').value.trim(), tvSeasonFolders: $('#sTvSeasonF').checked, tvNaming: $('#sTvNaming').value,
+    tvMonitor: $('#sTvMonitor').value || 'all', tvNewSeasons: $('#sTvNewSeasons').value || 'all', tvSpecials: $('#sTvSpecials').checked,
+    tvUnmonitorDeleted: $('#sTvUnmonDel').checked, tvCheckHours: +$('#sTvHrs').value || 3,
     tmdbRegion: ($('#sRegion').value.trim() || 'US').toUpperCase(), movieDir: $('#sMovieDir').value.trim(), movieCheckHours: +$('#sMovieHrs').value || 3,
     recordDir: $('#sDir').value.trim(), recordQuality: $('#sRecQ').value, liveQuality: $('#sLiveQ').value,
     padBeforeMin: +$('#sPadB').value || 0, padAfterMin: +$('#sPadA').value || 0,

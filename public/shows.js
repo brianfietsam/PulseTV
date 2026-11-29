@@ -1,0 +1,231 @@
+'use strict';
+/* LuxxeTV TV shows: monitored shows (Sonarr-style), the show sheet with seasons/episodes, watch progress.
+   Loaded after app.js and vod.js and shares their helpers ($, el, api, toast, showSheet, queue, playEpisode...). */
+
+const TV = { tab: 'library', loaded: false, timer: 0, opts: null };
+// Short explanations shown under the Monitor choice, after Sonarr's.
+const MONITOR_HELP = {
+  all: 'Every episode, including new ones the provider adds later.',
+  future: 'Only episodes the provider adds from now on.',
+  missing: 'Every episode you don’t have yet, plus new ones.',
+  existing: 'Episodes on the provider now; nothing new.',
+  recent: 'Episodes from the last 90 days, plus new ones.',
+  pilot: 'Only the first episode.',
+  first: 'Only the first season.',
+  latest: 'Only the newest season.',
+  none: 'Nothing is downloaded automatically; turn on seasons or episodes yourself.',
+};
+const STATUS_TEXT = { downloaded: '✓ downloaded', downloading: 'downloading', queued: 'queued', failed: 'failed', missing: 'missing', unmonitored: '' };
+const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+const until = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
+const sxe = (e) => `S${e.season}E${e.num}`;
+
+/* ---------- the tv shows page: "on your provider" / "my shows" ---------- */
+function openShows() {
+  document.querySelectorAll('#tvLists button').forEach((b) => b.classList.toggle('on', b.dataset.list === TV.tab));
+  $('#tvLibrary').hidden = TV.tab !== 'library';
+  $('#tvMine').hidden = TV.tab !== 'mine';
+  if (TV.tab === 'library') openLib('shows'); else loadMine();
+  countShows();
+}
+$('#tvLists').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  TV.tab = b.dataset.list;
+  prefs.set('tvTab', TV.tab);
+  openShows();
+};
+TV.tab = prefs.get('tvTab', 'library') === 'mine' ? 'mine' : 'library';
+
+async function countShows() {
+  try { const r = await api('/api/shows'); $('#tvCount').textContent = r.items.length ? `(${r.items.length})` : ''; TV.opts = r.options; } catch { /* signed out */ }
+}
+
+function tvStatusText(st) {
+  if (st.checking) return 'checking your provider for new episodes…';
+  const parts = [];
+  parts.push(st.lastCheck ? 'checked ' + ago(st.lastCheck) : 'not checked yet');
+  if (st.next) parts.push(st.next > Date.now() + 60000 ? 'next check in ' + until(st.next) : 'next check within a few minutes');
+  parts.push(`every ${st.everyHours} h (Settings → tv shows)`);
+  return parts.join(' · ') + (st.lastError ? ' · problem: ' + st.lastError : '');
+}
+const countsText = (c) => (c ? [`${c.downloaded} of ${c.total} downloaded`, c.active ? `${c.active} downloading` : '', c.missing ? `${c.missing} missing` : ''].filter(Boolean).join(' · ') : 'not checked yet');
+
+async function loadMine() {
+  clearTimeout(TV.timer);
+  let r;
+  try { r = await api('/api/shows'); } catch (e) { $('#tvList').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
+  TV.opts = r.options;
+  $('#tvCount').textContent = r.items.length ? `(${r.items.length})` : '';
+  $('#tvInfo').textContent = r.items.length ? tvStatusText(r.status) : 'Open a show and tap “＋ monitor” to have new episodes downloaded automatically.';
+  $('#tvCheck').disabled = !!r.status.checking || !r.items.length;
+  $('#tvList').replaceChildren(...(r.items.length ? r.items.sort((a, b) => a.name.localeCompare(b.name)).map((s) => el('div', { className: 'item show-row' },
+    s.logo ? el('img', { src: s.logo, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }) : null,
+    el('div', { className: 't' }, el('b', { textContent: s.name + (s.year ? ` (${s.year})` : '') }),
+      el('div', { className: 'muted', textContent: `monitoring: ${s.monitorLabel.toLowerCase()} · ${countsText(s.counts)}` }),
+      s.lastError ? el('div', { className: 'err', textContent: s.lastError }) : null),
+    el('button', { type: 'button', className: 'solid', textContent: 'open', onclick: () => openShowSheet({ id: s.id, name: s.name, logo: s.logo, year: s.year }) }),
+    el('button', { type: 'button', textContent: 'search', title: 'Look for missing episodes now', onclick: () => checkShows(s.id) })))
+    : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'no monitored shows yet' }),
+      el('p', { textContent: 'Monitoring works like Sonarr: pick which episodes you want, and LuxxeTV downloads them as soon as your provider has them.' }))]));
+  const busy = r.status.checking || r.items.some((s) => s.counts && s.counts.active);
+  if (view === 'shows' && TV.tab === 'mine') TV.timer = setTimeout(loadMine, busy ? 3000 : 30000);
+}
+async function checkShows(id) {
+  toast(id ? 'Searching for missing episodes…' : 'Checking your provider for new episodes…');
+  const p = api('/api/shows/check', { method: 'POST', body: id ? { id } : {} });
+  if (TV.tab === 'mine' && view === 'shows') setTimeout(loadMine, 300);
+  try { const r = await p; toast(r.queued ? `${r.queued} ${r.queued === 1 ? 'episode' : 'episodes'} queued for download` : 'Nothing new to download'); }
+  catch (e) { toast(e.message, true); }
+  if (TV.tab === 'mine' && view === 'shows') loadMine();
+}
+$('#tvCheck').onclick = () => checkShows();
+
+/* ---------- a show: seasons, episodes, monitoring, progress ---------- */
+let showTimer = 0;
+async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.rating.toFixed(1) : '']) {
+  clearTimeout(showTimer);
+  const current = showSheet(it.name, { poster: it.logo, meta });
+  $('#shBody').append(el('div', { className: 'muted', textContent: 'loading seasons…' }));
+  const ui = { panel: false };
+  let s;
+  try { s = await api('/api/vod/series/' + encodeURIComponent(it.id)); }
+  catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
+  if (!current()) return;
+  const flat = s.seasons.flatMap((se) => se.episodes.map((e) => ({ ...e, season: se.season })));
+  $('#shPlot').textContent = s.plot;
+  sheetFacts([['Genre', s.genres], ['Director', s.director], ['Cast', s.cast]]);
+  $('#shMeta').textContent = [...meta, `${s.seasons.length} seasons`, `${flat.length} episodes`].filter(Boolean).join(' · ');
+
+  const refresh = async () => {
+    clearTimeout(showTimer);
+    let st, pr;
+    try {
+      [st, pr] = await Promise.all([api('/api/shows/' + encodeURIComponent(it.id)),
+        flat.length ? api('/api/progress?keys=' + flat.map((e) => 'e-' + e.id).join(',')) : {}]);
+    } catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
+    if (!current()) return;
+    TV.opts = st.options;
+    flat.forEach((e) => { const x = st.episodes[e.id]; e.file = x && x.playable ? x.file : null; });
+    renderShow(it, s, flat, st, pr, ui, refresh);
+    if (Object.values(st.episodes).some((x) => x.status === 'queued' || x.status === 'downloading')) showTimer = setTimeout(() => current() && refresh(), 3000);
+  };
+  await refresh();
+}
+
+// The episode to offer first: the one you are part way through, else the one after the last you watched.
+function upNext(flat, pr) {
+  const P = (e) => pr['e-' + e.id];
+  const partial = flat.filter((e) => P(e) && !P(e).watched && P(e).pos >= 15).sort((a, b) => P(b).at - P(a).at)[0];
+  if (partial) return { e: partial, label: `▶ resume ${sxe(partial)}` };
+  const watched = flat.filter((e) => P(e) && P(e).watched).sort((a, b) => P(b).at - P(a).at)[0];
+  const regular = flat.filter((e) => e.season > 0);
+  if (watched) {
+    const next = flat[flat.findIndex((e) => e.id === watched.id) + 1];
+    if (next) return { e: next, label: `▶ next: ${sxe(next)}` };
+    return { e: regular[0] || flat[0], label: '▶ watch again from the start' };
+  }
+  return flat.length ? { e: regular[0] || flat[0], label: `▶ play ${sxe(regular[0] || flat[0])}` } : null;
+}
+
+function renderShow(it, s, flat, st, pr, ui, refresh) {
+  const mon = st.show;
+  const watch = (e) => { sheetClose(); playEpisode(it, flat, e); };
+  const nx = upNext(flat, pr);
+  $('#shActions').replaceChildren(
+    nx ? el('button', { type: 'button', className: 'solid', textContent: nx.label, onclick: () => watch(nx.e) }) : null,
+    el('button', { type: 'button', className: mon ? 'mon on' : '', textContent: mon ? `◆ monitoring: ${mon.monitorLabel.toLowerCase()}` : '＋ monitor',
+      'aria-expanded': ui.panel, onclick: () => { ui.panel = !ui.panel; renderShow(it, s, flat, st, pr, ui, refresh); } }),
+    el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', seriesId: it.id }, it.name); setTimeout(refresh, 600); } }));
+
+  const body = [];
+  if (ui.panel) body.push(monitorPanel(it, mon, ui, refresh));
+  if (mon) {
+    body.push(el('div', { className: 'mon-sum' },
+      el('span', { className: 'muted', textContent: countsText(mon.counts) + (mon.lastSearch ? ' · searched ' + ago(mon.lastSearch) : '') }),
+      el('button', { type: 'button', textContent: 'search for missing', onclick: async () => { await checkShows(it.id); refresh(); } })));
+  }
+  const E = st.episodes;
+  for (const se of s.seasons) {
+    const eps = se.episodes.map((e) => flat.find((x) => x.id === e.id));
+    const have = eps.filter((e) => E[e.id] && E[e.id].status === 'downloaded').length;
+    const monCount = eps.filter((e) => E[e.id] && E[e.id].monitored).length;
+    const seasonOn = mon ? monCount > 0 : false;
+    const label = se.season === 0 ? 'Specials' : `Season ${se.season}`;
+    body.push(el('div', { className: 'season' },
+      el('div', { className: 'sh' },
+        mon ? monToggle(seasonOn, monCount && monCount < eps.length, `${label}: ${seasonOn ? 'stop monitoring' : 'monitor'}`, async () => {
+          try { const r = await api(`/api/shows/${it.id}/season/${se.season}`, { method: 'PUT', body: { on: !seasonOn } }); if (r.queued) toast(`${r.queued} episodes queued`); }
+          catch (e) { toast(e.message, true); }
+          refresh();
+        }) : null,
+        el('b', { textContent: `${label} · ${eps.length} episodes${have ? ` · ${have} downloaded` : ''}` }),
+        el('button', { type: 'button', textContent: '⬇ season', onclick: () => { queue({ type: 'season', seriesId: it.id, season: se.season }, `${it.name} ${label.toLowerCase()}`); setTimeout(refresh, 600); } })),
+      ...eps.map((e) => epRow(it, e, E[e.id] || {}, pr['e-' + e.id], mon, watch, refresh))));
+  }
+  $('#shBody').replaceChildren(...body);
+}
+
+function monToggle(on, partial, label, fn) {
+  return el('button', { type: 'button', className: 'montog' + (on ? ' on' : ''), textContent: on ? (partial ? '◈' : '◆') : '◇',
+    title: label, 'aria-label': label, 'aria-pressed': on, onclick: fn });
+}
+
+function epRow(it, e, x, p, mon, watch, refresh) {
+  const bits = [];
+  if (STATUS_TEXT[x.status]) bits.push(x.status === 'downloading' && x.progress ? `downloading ${Math.floor(x.progress * 100)}%` : STATUS_TEXT[x.status]);
+  if (x.status === 'failed' && x.error) bits.push(x.error);
+  if (p && p.watched) bits.push('watched');
+  else if (p && p.pos >= 15) bits.push(p.dur ? `${Math.max(1, Math.round((p.dur - p.pos) / 60))} min left` : 'started');
+  if (e.airDate) bits.push(e.airDate);
+  const watched = !!(p && p.watched);
+  return el('div', { className: 'ep' + (watched ? ' seen' : '') + (x.status === 'downloaded' ? ' have' : '') },
+    mon ? monToggle(x.monitored, false, `Episode ${e.num}: ${x.monitored ? 'stop monitoring' : 'monitor'}`, async () => {
+      try { const r = await api(`/api/shows/${it.id}/episode/${e.id}`, { method: 'PUT', body: { on: !x.monitored } }); if (r.queued) toast('Episode queued for download'); }
+      catch (err) { toast(err.message, true); }
+      refresh();
+    }) : null,
+    el('div', { className: 'et' }, el('span', { textContent: `${e.num}. ${e.title || 'Episode ' + e.num}`, title: e.title }),
+      bits.length ? el('small', { className: x.status === 'failed' ? 'err' : '', textContent: bits.join(' · ') }) : null),
+    el('button', { type: 'button', className: 'seenbtn' + (watched ? ' on' : ''), textContent: watched ? '✓' : '○', title: watched ? 'Mark as not watched' : 'Mark as watched',
+      'aria-label': `${watched ? 'Mark as not watched' : 'Mark as watched'}: episode ${e.num}`, 'aria-pressed': watched, onclick: async () => {
+        try { await api('/api/progress/e-' + e.id, { method: 'PUT', body: { pos: watched ? 0 : (p && p.dur) || 0, dur: (p && p.dur) || 0, watched: !watched } }); } catch (err) { toast(err.message, true); }
+        refresh();
+      } }),
+    el('button', { type: 'button', className: 'solid', textContent: '▶', title: x.playable ? 'Watch (downloaded copy)' : 'Watch', 'aria-label': 'Watch episode ' + e.num, onclick: () => watch(e) }),
+    x.status === 'downloaded' || x.status === 'queued' || x.status === 'downloading' ? null
+      : el('button', { type: 'button', textContent: '⬇', 'aria-label': 'Download episode ' + e.num, onclick: () => { queue({ type: 'episode', seriesId: it.id, episodeId: e.id }, `${it.name} ${sxe(e)}`); setTimeout(refresh, 600); } }));
+}
+
+// Sonarr's "Add Series" choices: which episodes, new seasons, specials.
+function monitorPanel(it, mon, ui, refresh) {
+  const o = TV.opts || { monitor: { all: 'All episodes' }, newSeasons: { all: 'All new seasons' }, defaults: {} };
+  const cur = mon || o.defaults || {};
+  const sel = (map, v, label) => el('select', { 'aria-label': label }, ...Object.entries(map).map(([value, textContent]) => el('option', { value, textContent, selected: value === v })));
+  const monSel = sel(o.monitor, cur.monitor || 'all', 'Monitor');
+  const newSel = sel(o.newSeasons, cur.newSeasons || 'all', 'Monitor new seasons');
+  const spec = el('input', { type: 'checkbox', checked: !!cur.specials });
+  const help = el('p', { className: 'muted', textContent: MONITOR_HELP[monSel.value] || '' });
+  monSel.onchange = () => { help.textContent = MONITOR_HELP[monSel.value] || ''; };
+  const save = async () => {
+    const body = { id: it.id, monitor: monSel.value, newSeasons: newSel.value, specials: spec.checked };
+    try {
+      const r = await api(mon ? '/api/shows/' + it.id : '/api/shows', { method: mon ? 'PUT' : 'POST', body });
+      toast(`${mon ? 'Monitoring updated' : 'Now monitoring ' + it.name}${r.queued ? ` · ${r.queued} ${r.queued === 1 ? 'episode' : 'episodes'} queued` : ''}`);
+      ui.panel = false; countShows();
+    } catch (e) { toast(e.message, true); }
+    refresh();
+  };
+  return el('div', { className: 'panel monpanel' },
+    el('label', {}, 'Monitor', monSel), help,
+    el('label', {}, 'Monitor new seasons', newSel),
+    el('label', { className: 'chk' }, spec, el('span', { textContent: 'Monitor specials (season 0)' })),
+    el('p', { className: 'muted', textContent: 'Monitored episodes you don’t have are downloaded as soon as your provider has them. You can switch seasons and episodes on or off below with ◆ / ◇.' }),
+    el('div', { className: 'row' },
+      el('button', { type: 'button', className: 'solid', textContent: mon ? 'save' : 'start monitoring', onclick: save }),
+      mon ? el('button', { type: 'button', textContent: 'stop monitoring', onclick: async () => {
+        if (!confirm(`Stop monitoring ${it.name}? Episodes you already downloaded are kept.`)) return;
+        try { await api('/api/shows/' + it.id, { method: 'DELETE' }); toast('Stopped monitoring ' + it.name); ui.panel = false; countShows(); } catch (e) { toast(e.message, true); }
+        refresh();
+      } }) : null));
+}
