@@ -1,1 +1,1 @@
-{ "projects": { "dev": "luxxetv-dev", "prod": "luxxetv" } }
+{ "projects": { "default": "luxxetv" } }
