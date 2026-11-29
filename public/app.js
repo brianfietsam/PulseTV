@@ -24,14 +24,22 @@ const prefs = {
   set(k, v) { try { localStorage.setItem('ltv.' + k, v); } catch { /* private mode */ } },
 };
 
-async function api(url, opts = {}) {
-  const r = await fetch(url, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body });
-  if (r.status === 401) { showLogin(); throw new Error('Please sign in'); }
+// Every call goes through Remote: same origin on the PC, or the paired server's tunnel in the web app.
+async function api(url, opts = {}, retried = false) {
+  let r;
+  try {
+    r = await fetch(Remote.url(url), { ...opts, headers: { 'Content-Type': 'application/json', ...Remote.headers(), ...(opts.headers || {}) },
+      body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body });
+  } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your LuxxeTV server' : e.message); }
+  if (r.status === 401) {
+    if (Remote.cloud) { if (!retried && await Remote.reauth()) return api(url, opts, true); throw new Error('Please sign in'); }
+    showLogin(); throw new Error('Please sign in');
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
+const media = (p) => Remote.media(p);   // video sources and download links (token in the URL in the web app)
 
 let toastTimer;
 function toast(msg, bad) {
@@ -42,7 +50,7 @@ function toast(msg, bad) {
 }
 
 /* ---------- login ---------- */
-function showLogin() { $('#login').hidden = false; $('#loginPw').focus(); }
+function showLogin() { if (Remote.cloud) return; $('#login').hidden = false; $('#loginPw').focus(); }
 $('#loginForm').onsubmit = async (e) => {
   e.preventDefault();
   try { await api('/api/login', { method: 'POST', body: { password: $('#loginPw').value } }); location.reload(); }
@@ -373,6 +381,7 @@ function stopVideo() {
 }
 function attach(src) {
   stopVideo();
+  src = media(src);
   const status = (m) => { $('#stStatus').textContent = m; };
   status('Starting stream… the first picture takes about 10 seconds.');
   video.onplaying = () => status('');
@@ -492,9 +501,9 @@ async function loadRecordings() {
     r.playable
       ? el('button', { type: 'button', className: 'solid', textContent: '▶ play', onclick: () => {
         stageChan = null;
-        openStage(r.name.replace(/\.mp4$/i, ''), [el('a', { className: 'btn', href: `/rec/${encodeURIComponent(r.name)}?download=1`, textContent: 'download' })], `/rec/${encodeURIComponent(r.name)}`);
+        openStage(r.name.replace(/\.mp4$/i, ''), [el('a', { className: 'btn', href: media(`/rec/${encodeURIComponent(r.name)}?download=1`), textContent: 'download' })], `/rec/${encodeURIComponent(r.name)}`);
       } })
-      : el('a', { className: 'btn', href: `/rec/${encodeURIComponent(r.name)}?download=1`, textContent: 'download (mkv)' }),
+      : el('a', { className: 'btn', href: media(`/rec/${encodeURIComponent(r.name)}?download=1`), textContent: 'download (mkv)' }),
     el('button', { type: 'button', textContent: 'delete', disabled: r.recording, onclick: async () => { if (confirm('Delete ' + r.name + '?')) { await api('/api/recordings/' + encodeURIComponent(r.name), { method: 'DELETE' }); loadRecordings(); } } })))
     : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'no recordings yet' }), el('p', { textContent: 'Right-click any program in the guide to record it.' }))]));
 }
@@ -582,12 +591,42 @@ $('#catHideAll').onclick = bulk(true);
 
 const typeUi = () => { $('#xtreamF').hidden = $('#sType').value !== 'xtream'; $('#m3uF').hidden = $('#sType').value !== 'm3u'; };
 $('#sType').onchange = typeUi;
-if (window.desktop) { $('#browseDl').hidden = false; $('#browseDl').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sDlDir').value = d; }; }
-if (window.desktop) { $('#browse').hidden = false; $('#browse').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sDir').value = d; }; }
-if (window.desktop) { $('#browseTv').hidden = false; $('#browseTv').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sTvDir').value = d; }; }
-if (window.desktop) { $('#browseMovies').hidden = false; $('#browseMovies').onclick = async () => { const d = await window.desktop.pickFolder(); if (d) $('#sMovieDir').value = d; }; }
+/* ---------- folder picker: the native dialog on the PC, otherwise browse the server's folders ---------- */
+let pkResolve = null, pkCur = '';
+async function pkLoad(p) {
+  $('#pkErr').textContent = '';
+  try {
+    const r = await api('/api/fs?path=' + encodeURIComponent(p || ''));
+    pkCur = r.path; $('#pkPath').value = r.path; $('#pkUp').disabled = !r.path; $('#pkUse').disabled = !r.path;
+    $('#pkUp').onclick = () => pkLoad(r.parent || '');
+    $('#pkList').replaceChildren(...(r.dirs.length ? r.dirs.map((d) => el('button', { type: 'button', textContent: (r.roots ? '' : '📁 ') + d.name, onclick: () => pkLoad(d.path) }))
+      : [el('p', { className: 'muted', textContent: 'No sub-folders here.' })]));
+  } catch (e) { $('#pkErr').textContent = e.message; }
+}
+function pickServerFolder(start) {
+  $('#picker').hidden = false;
+  pkLoad(start || '');
+  return new Promise((r) => { pkResolve = r; });
+}
+const pkDone = (v) => { $('#picker').hidden = true; const r = pkResolve; pkResolve = null; if (r) r(v); };
+$('#pkClose').onclick = () => pkDone(null);
+$('#pkUse').onclick = () => pkDone(pkCur || null);
+$('#pkGo').onclick = () => pkLoad($('#pkPath').value.trim());
+$('#pkPath').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pkLoad($('#pkPath').value.trim()); } };
+for (const [btn, input] of [['#browseDl', '#sDlDir'], ['#browse', '#sDir'], ['#browseTv', '#sTvDir'], ['#browseMovies', '#sMovieDir']]) {
+  $(btn).hidden = false;
+  $(btn).onclick = async () => {
+    const d = window.desktop ? await window.desktop.pickFolder() : await pickServerFolder($(input).value.trim());
+    if (d) $(input).value = d;
+  };
+}
 
 async function loadSettings() {
+  Remote.paintAccount();
+  const adminUser = Remote.role === 'admin';
+  $('#setForm').hidden = !adminUser;
+  loadRemote(); loadUpdate();
+  if (!adminUser) { $('#urls').hidden = true; const sys = await api('/api/system').catch(() => null); if (sys) paintAbout(sys); return; }
   const [c, sys, tv] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/shows').catch(() => null)]);
   const opts = (sel, map, val) => { if (map) $(sel).replaceChildren(...Object.entries(map).map(([value, textContent]) => el('option', { value, textContent }))); $(sel).value = val; };
   opts('#sTvMonitor', tv && tv.options.monitor, c.tvMonitor); opts('#sTvNewSeasons', tv && tv.options.newSeasons, c.tvNewSeasons);
@@ -609,15 +648,122 @@ async function loadSettings() {
   $('#sEnc').replaceChildren(...(sys.encoders.length ? sys.encoders : ['libx264']).map((e) => el('option', { value: e, textContent: e === 'libx264' ? 'libx264 (CPU, best compression)' : e + ' (GPU)' })));
   $('#sEnc').value = c.encoder;
   $('#sys').textContent = sys.ffmpeg ? `✔ ${sys.ffmpeg}` : '✘ ffmpeg not found: install it or set the path above.';
+  $('#urls').hidden = Remote.cloud;
   $('#urls').replaceChildren(el('h2', { textContent: 'open on your tesla or phone' }),
     el('div', { className: 'muted', textContent: `At home (same Wi-Fi): http://<this-PC-IP>:${sys.port}/   (this page: ${location.origin})` }),
-    el('div', { className: 'muted', textContent: 'Away from home: put a Cloudflare Tunnel or similar in front of this port, and set a web password first. See the README.' }));
+    el('div', { className: 'muted', textContent: 'Away from home: use the LuxxeTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
+  paintAbout(sys);
+}
+function paintAbout(sys) {
   $('#about').replaceChildren(el('h2', { textContent: 'about luxxetv' }),
+    el('div', { className: 'muted', textContent: `Server: ${sys.serverName}` }),
     el('div', { className: 'muted', textContent: `Version: ${sys.version}` }),
     el('div', { className: 'muted', textContent: `Commit: ${sys.commit}` }),
     el('div', { className: 'muted', textContent: `Environment: ${sys.environment}` }),
     el('div', { className: 'muted', textContent: `Build date: ${sys.buildDate ? new Date(sys.buildDate).toLocaleDateString() : 'development build'}` }));
 }
+
+/* ---------- remote access: tunnel, cloud link, pairing, members ---------- */
+const TUNNEL_STATE = { online: 'online', starting: 'starting…', error: 'problem', off: 'off' };
+let rmData = null, rmPoll = null;
+function rmFields() {
+  const t = $('#rmTunnel').value;
+  $('#rmCfToken').hidden = t !== 'cloudflare-token';
+  $('#rmPubUrl').hidden = !['cloudflare-token', 'manual'].includes(t);
+  $('#rmTsMode').hidden = t !== 'tailscale';
+}
+$('#rmTunnel').onchange = rmFields;
+async function loadRemote(keepForm) {
+  clearTimeout(rmPoll);
+  let r;
+  try { r = await api('/api/remote'); } catch { $('#remotePanel').hidden = true; return; }
+  rmData = r;
+  $('#remotePanel').hidden = false;
+  const t = r.tunnel, c = r.cloud;
+  const line = (label, value, bad) => el('div', { className: 'st' + (bad ? ' bad' : '') }, el('span', { className: 'muted', textContent: label }), el('span', { textContent: value }));
+  $('#rmStatus').replaceChildren(
+    line('Tunnel', `${TUNNEL_STATE[t.state] || t.state}${t.detail ? ' · ' + t.detail : ''}${t.error ? ' · ' + t.error : ''}`, t.state === 'error'),
+    t.url ? line('Server address', t.url) : null,
+    line('LuxxeTV cloud', c.state === 'online' ? `linked · ${c.projectId}` : c.state === 'off' ? (c.error || 'not set up') : `${c.state}${c.error ? ' · ' + c.error : ''}`, c.state === 'error'),
+    c.website ? el('div', { className: 'st' }, el('span', { className: 'muted', textContent: 'Web app' }), el('a', { href: c.website, target: '_blank', rel: 'noopener', textContent: c.website })) : null);
+  const p = c.pairing;
+  $('#rmCode').hidden = !p;
+  if (p) {
+    const mins = Math.max(0, Math.round((p.expiresAt - Date.now()) / 60000));
+    $('#rmCode').replaceChildren(el('b', { textContent: p.code }), el('span', { className: 'muted', textContent: `${p.role} · expires in ${mins} min · enter it at ${c.website || 'the web app'}` }),
+      el('button', { type: 'button', textContent: 'cancel code', onclick: async () => { await api('/api/remote/pairing', { method: 'DELETE' }).catch(() => {}); loadRemote(true); } }));
+  }
+  $('#rmPair').disabled = c.state !== 'online';
+  $('#rmPair').title = c.state === 'online' ? '' : 'Link this server to the web app first (web app address below)';
+  $('#rmMembers').replaceChildren(...(c.members.length ? [el('h2', { textContent: 'paired accounts' })] : []), ...c.members.map((m) => el('div', { className: 'item' },
+    el('div', { className: 't' }, el('b', { textContent: m.email || m.name || m.uid }),
+      el('div', { className: 'muted', textContent: `${m.role} · paired ${stamp(m.pairedAt)}${m.lastSeen ? ' · last used ' + stamp(m.lastSeen) : ''}${r.you && r.you.uid === m.uid ? ' · you' : ''}` })),
+    el('button', { type: 'button', textContent: m.role === 'admin' ? 'make viewer' : 'make admin', onclick: async () => { await api('/api/remote/members/' + encodeURIComponent(m.uid), { method: 'PUT', body: { role: m.role === 'admin' ? 'viewer' : 'admin' } }); loadRemote(true); } }),
+    el('button', { type: 'button', textContent: 'remove', onclick: async () => { if (confirm(`Remove ${m.email || m.uid}? They lose access right away.`)) { await api('/api/remote/members/' + encodeURIComponent(m.uid), { method: 'DELETE' }); loadRemote(true); } } }))));
+  if (!keepForm) {
+    const s = r.settings;
+    $('#rmTunnel').value = s.tunnel; $('#rmUrl').value = s.publicUrl || ''; $('#rmTs').value = s.tailscaleMode || 'funnel';
+    $('#rmToken').value = ''; $('#rmToken').placeholder = s.cloudflareTokenSet ? '(saved, leave blank to keep)' : '(not set)'; $('#rmClearToken').checked = false;
+    $('#rmName').value = s.serverName || ''; $('#rmName').placeholder = c.name; $('#rmSite').value = s.website || ''; $('#rmSite').placeholder = c.website || 'https://your-project.web.app';
+    rmFields();
+  }
+  // keep the status fresh while the panel is visible and something is changing
+  if (view === 'settings' && (t.state === 'starting' || c.state !== 'online' || p)) rmPoll = setTimeout(() => view === 'settings' && loadRemote(true), 4000);
+}
+$('#rmPair').onclick = async () => {
+  try { await api('/api/remote/pairing', { method: 'POST', body: { role: $('#rmRole').value } }); loadRemote(true); }
+  catch (e) { toast(e.message, true); }
+};
+$('#rmRestart').onclick = async () => { $('#rmMsg').textContent = 'Restarting tunnel…'; try { await api('/api/remote/tunnel/restart', { method: 'POST' }); $('#rmMsg').textContent = ''; } catch (e) { $('#rmMsg').textContent = e.message; } loadRemote(true); };
+$('#rmForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { tunnel: $('#rmTunnel').value, publicUrl: $('#rmUrl').value.trim(), tailscaleMode: $('#rmTs').value,
+    serverName: $('#rmName').value.trim(), website: $('#rmSite').value.trim(), clearCloudflareToken: $('#rmClearToken').checked };
+  if ($('#rmToken').value.trim()) body.cloudflareToken = $('#rmToken').value.trim();
+  // Changing the tunnel from the web app cuts this very connection: warn first.
+  if (Remote.cloud && rmData && (body.tunnel !== rmData.settings.tunnel || body.publicUrl !== (rmData.settings.publicUrl || '') || body.website !== (rmData.settings.website || '')) &&
+    !confirm('You are connected through this tunnel. Changing it disconnects this page; the web app reconnects once the server has its new address. Continue?')) return;
+  $('#rmMsg').textContent = 'Saving…';
+  try { await api('/api/remote/settings', { method: 'PUT', body }); $('#rmMsg').textContent = 'Saved.'; } catch (err) { $('#rmMsg').textContent = err.message; }
+  loadRemote();
+};
+
+/* ---------- updates ---------- */
+async function loadUpdate() {
+  let u;
+  try { u = await api('/api/update'); } catch { $('#updatePanel').hidden = true; return; }
+  const adminUser = Remote.role === 'admin';
+  $('#updatePanel').hidden = false;
+  const when = u.lastCheck ? ` · checked ${stamp(u.lastCheck)}` : '';
+  const text = {
+    current: `Up to date (version ${u.current})`, checking: 'Checking for updates…', idle: `Version ${u.current}${u.error ? ' · ' + u.error : ''}`,
+    available: u.mode === 'auto' ? `Version ${u.latest} is available` : `Version ${u.latest} is available. Download the installer to update this server.`,
+    downloading: `Downloading version ${u.latest}… ${u.progress || 0}%`,
+    ready: `Version ${u.latest} is ready${u.auto ? (u.busy ? `; installs when idle (waiting: ${u.busy})` : '; installing shortly') : ''}`,
+    installing: `Installing version ${u.latest}; the server restarts in a moment`, error: `Update problem: ${u.error}`,
+  }[u.state] || u.state;
+  $('#upStatus').textContent = text + when;
+  $('#upAuto').checked = u.auto; $('#upAuto').disabled = !adminUser || u.mode !== 'auto';
+  $('#upAuto').parentElement.hidden = u.mode !== 'auto';
+  $('#upCheck').hidden = !adminUser;
+  $('#upInstall').hidden = !adminUser || u.mode !== 'auto' || !u.downloaded;
+  $('#upDownload').hidden = !(u.mode !== 'auto' && u.available && u.download);
+  if (u.download) $('#upDownload').href = u.download;
+  if (view === 'settings' && ['checking', 'downloading', 'installing'].includes(u.state)) setTimeout(() => view === 'settings' && loadUpdate(), 3000);
+}
+$('#upCheck').onclick = async () => { $('#upStatus').textContent = 'Checking for updates…'; try { await api('/api/update/check', { method: 'POST' }); } catch (e) { toast(e.message, true); } loadUpdate(); };
+$('#upAuto').onchange = async () => { try { await api('/api/settings', { method: 'PUT', body: { autoUpdate: $('#upAuto').checked } }); } catch (e) { toast(e.message, true); } loadUpdate(); };
+$('#upInstall').onclick = async () => {
+  try { await api('/api/update/install', { method: 'POST', body: {} }); toast('Installing the update; the server restarts in a moment'); }
+  catch (e) {
+    if (/^Not now/.test(e.message) && confirm(e.message + '\n\nInstall anyway? This stops what is running.')) {
+      try { await api('/api/update/install', { method: 'POST', body: { force: true } }); toast('Installing the update; the server restarts in a moment'); } catch (x) { toast(x.message, true); }
+    } else toast(e.message, true);
+  }
+  loadUpdate();
+};
+$('#acSwitch').onclick = () => Remote.switchServer();
+
 $('#refresh').onclick = async () => {
   $('#refreshMsg').textContent = 'Saving and loading…';
   try {
@@ -678,8 +824,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && !window.desktop) n
    ============================================================ */
 (async () => {
   applyPrefs();
-  const a = await fetch('/api/auth').then((r) => r.json()).catch(() => ({ ok: false }));
-  if (!a.ok) return showLogin();
+  if (!(await Remote.ready())) return;
   initDays();
   await Promise.all([loadFavs(), loadRail()]);
   const saved = prefs.get('cat', FAV);
@@ -688,4 +833,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && !window.desktop) n
   setTitle(); markRail();
   loadGuide(true); pollStatus(); countWatch();
   setInterval(pollStatus, 5000);
+  if (location.hash === '#remote') openRemote();
 })();
+// Tray menu "Pair a device…" lands here.
+function openRemote() { setView('settings'); setTimeout(() => $('#remotePanel').scrollIntoView({ block: 'start' }), 400); }

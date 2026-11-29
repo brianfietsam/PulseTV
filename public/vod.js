@@ -201,7 +201,7 @@ function renderDownloads(d, queueList) {
     el('div', { className: 't' }, el('b', { textContent: f.name }), el('div', { className: 'muted', textContent: `${fmtSize(f.size)} saved so far · ${stamp(f.mtime)}` })),
     f.resumable ? dlButton('resume', () => post('/api/downloads/partial/resume', { f: f.rel }), 'solid') : null,
     dlButton('delete', async () => { if (confirm(`Delete the unfinished download of ${f.name}?`)) await api('/api/downloads/partial?f=' + encodeURIComponent(f.rel), { method: 'DELETE' }); }))));
-  const url = (f, dl) => `/dl?f=${encodeURIComponent(f.rel)}${dl ? '&download=1' : ''}`;
+  const url = (f, dl) => (dl ? media : (x) => x)(`/dl?f=${encodeURIComponent(f.rel)}${dl ? '&download=1' : ''}`);   // players get media() in attach()
   const shrinking = new Set(d.jobs.filter((j) => j.status.startsWith('shrink')).map((j) => j.rel.replace(/\\/g, '/')));
   $('#dlFiles').replaceChildren(...(d.files.length ? d.files.map((f) => el('div', { className: 'item' },
     el('div', { className: 't' }, el('b', { textContent: f.rel.replace(/\.[^.]+$/, '') }), el('div', { className: 'muted', textContent: `${fmtSize(f.size)} · ${stamp(f.mtime)}` })),

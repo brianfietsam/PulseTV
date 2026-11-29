@@ -98,7 +98,7 @@ main{flex:1;min-height:0;display:flex}
 .tile-press{transform:perspective(520px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) scale(.975)!important;transition:transform .1s var(--ease)}
 
 /* ---------- inputs, buttons ---------- */
-input[type=search],input[type=text],input[type=password],input[type=number],input[type=datetime-local],input:not([type]),select{background:transparent;border:2px solid var(--ink2);padding:10px 12px;min-height:44px;width:100%;border-radius:0}
+input[type=search],input[type=text],input[type=password],input[type=email],input[type=number],input[type=datetime-local],input:not([type]),select{background:transparent;border:2px solid var(--ink2);padding:10px 12px;min-height:44px;width:100%;border-radius:0}
 select{background:var(--ground)}
 input::placeholder{color:var(--ink2)}
 input:hover,select:hover{border-color:var(--ink)}
@@ -230,7 +230,7 @@ button{background:var(--line)}
 button:hover{background:#303949}
 button.solid{background:var(--accent)}
 button.solid:hover{background:var(--accent);filter:brightness(1.1)}
-input[type=search],input[type=text],input[type=password],input[type=number],input[type=datetime-local],input:not([type]),select{background:var(--ground);border:1px solid var(--line);border-radius:10px;padding:12px}
+input[type=search],input[type=text],input[type=password],input[type=email],input[type=number],input[type=datetime-local],input:not([type]),select{background:var(--ground);border:1px solid var(--line);border-radius:10px;padding:12px}
 input:hover,select:hover{border-color:var(--line)}
 input:focus,select:focus{border-color:var(--sel)}
 :focus-visible{outline:2px solid var(--sel)}
@@ -474,3 +474,28 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .ep.seen .et span{color:var(--ink2)}
 .seenbtn{min-width:40px;padding:4px 8px!important;color:var(--ink2)}
 .seenbtn.on{color:var(--accent)}
+
+/* ===== Remote access, updates, folder picker, cloud sign-in ===== */
+.row.wrap{flex-wrap:wrap}
+.status{display:flex;flex-direction:column;gap:6px}
+.status .st{display:grid;grid-template-columns:130px minmax(0,1fr);gap:10px;font-size:.9rem;overflow-wrap:anywhere}
+.status .st.bad span:last-child{color:var(--rec)}
+.status a{color:var(--sel)}
+.code{display:flex;flex-wrap:wrap;align-items:center;gap:12px;background:var(--ground);border:1px solid var(--sel);border-radius:12px;padding:12px 16px}
+.code b{font:600 2rem/1 ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:.12em}
+#picker{position:fixed;inset:0;z-index:55;background:#000b;display:grid;place-items:center;padding:16px}
+.pk-in{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;width:min(640px,100%);max-height:min(720px,100%);display:flex;flex-direction:column;gap:10px}
+.pk-in .row input{flex:1;min-width:0}
+.pk-list{flex:1;min-height:160px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.pk-list button{text-align:left;background:none;border-radius:8px;padding:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pk-list button:hover{background:var(--line)}
+#cloud{position:fixed;inset:0;z-index:65;background:var(--ground);overflow-y:auto;padding:max(16px,env(safe-area-inset-top)) 16px 32px}
+.cl-in{width:min(560px,100%);margin:6vh auto 0;display:flex;flex-direction:column;gap:14px}
+.cl-in section{display:flex;flex-direction:column;gap:12px}
+.cl-in .display{font-size:clamp(2.5rem,9vw,4rem)}
+.cl-in form{display:flex;flex-direction:column;gap:10px}
+.cl-in #clCode{font:600 1.75rem/1.2 ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;text-align:center}
+.steps{margin:0;padding-left:1.25em;display:flex;flex-direction:column;gap:8px;color:var(--ink2)}
+.steps a.btn{display:inline-flex;align-items:center;margin-top:6px}
+@media (max-width:520px){.status .st{grid-template-columns:1fr;gap:0}}
+.cl-in .brand{margin:0;font-size:26px;font-weight:700}.cl-in .brand span{color:var(--accent)}

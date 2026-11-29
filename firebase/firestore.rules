@@ -1,0 +1,60 @@
+rules_version = '2';
+// LuxxeTV cloud directory. See server/remote.js for the full design.
+//  - A server signs in anonymously; its uid is its server id. Only it writes servers/{id} and its pairing codes.
+//  - People sign in with Google or email. Only they write their own users/{uid} documents and grants.
+//  - The server decides who may control it (members list kept on the server); this directory only
+//    helps the web app find the server's current tunnel address.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAnon() { return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous'; }
+    function isPerson() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function isServer(id) { return isAnon() && request.auth.uid == id; }
+    function smallString(v, max) { return v is string && v.size() <= max; }
+
+    match /servers/{serverId} {
+      // A person reads a server's entry only while that server lists them as a member.
+      allow get: if isServer(serverId) || (isPerson() && request.auth.uid in resource.data.members);
+      allow list: if false;
+      allow create, update: if isServer(serverId)
+        && request.resource.data.keys().hasOnly(['name', 'url', 'version', 'commit', 'platform', 'lastSeen', 'online', 'members', 'tunnel', 'recording', 'updateAvailable'])
+        && smallString(request.resource.data.name, 200)
+        && smallString(request.resource.data.url, 300)
+        && (request.resource.data.url == '' || request.resource.data.url.matches('https://.*'))
+        && request.resource.data.members is list && request.resource.data.members.size() <= 50
+        && request.resource.data.lastSeen is timestamp;
+      allow delete: if isServer(serverId);
+    }
+
+    match /pairing/{code} {
+      // Codes are 8 random characters and expire after 15 minutes; they can be read one at a time but never listed.
+      allow get: if isPerson() && resource.data.expiresAt > request.time;
+      allow list: if false;
+      allow create, update: if isAnon()
+        && code.matches('^[A-Z0-9]{8}$')
+        && request.resource.data.serverId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['serverId', 'url', 'name', 'expiresAt'])
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt < request.time + duration.value(30, 'm')
+        && (!exists(/databases/$(database)/documents/pairing/$(code)) || resource.data.serverId == request.auth.uid);
+      allow delete: if isAnon() && resource.data.serverId == request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow get, create, update, delete: if isPerson() && request.auth.uid == uid;
+      allow list: if false;
+
+      // "uid asks serverId for a session now": written by the person, read by that server only.
+      match /grants/{serverId} {
+        allow get: if (isPerson() && request.auth.uid == uid) || isServer(serverId);
+        allow list: if false;
+        allow create, update: if isPerson() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['nonce', 'expiresAt', 'email', 'name'])
+          && smallString(request.resource.data.nonce, 100)
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt < request.time + duration.value(10, 'm');
+        allow delete: if isPerson() && request.auth.uid == uid;
+      }
+    }
+  }
+}

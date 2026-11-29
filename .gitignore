@@ -1,5 +1,9 @@
 node_modules/
 dist/
+dist-web/
 *.log
 .tmp/
 build-info.json
+.firebase/
+firebase-debug.log
+firestore-debug.log

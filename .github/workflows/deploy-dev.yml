@@ -1,0 +1,167 @@
+name: Deploy LuxxeTV > Dev
+
+# Every push to main: test, build the Windows server installers, deploy the web app + installer +
+# Firestore rules to the Development Firebase project, smoke-test it. The Production build of the
+# same commit is kept as an artifact for "Promote LuxxeTV > Prod".
+#
+# Repository settings needed (Settings → Secrets and variables → Actions):
+#   variable FIREBASE_PROJECT_DEV          e.g. luxxetv-dev
+#   secret   FIREBASE_SERVICE_ACCOUNT_DEV  service-account JSON key for that project
+#   variable FIREBASE_PROJECT_PROD         e.g. luxxetv          (the Prod build of each commit points here)
+#   optional LUXXETV_WEBSITE_DEV / LUXXETV_WEBSITE_PROD (default https://<project>.web.app)
+# See docs/DEPLOY.md.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  config:
+    name: Deployment settings
+    runs-on: ubuntu-latest
+    outputs:
+      dev_project: ${{ steps.c.outputs.dev_project }}
+      dev_website: ${{ steps.c.outputs.dev_website }}
+      prod_project: ${{ steps.c.outputs.prod_project }}
+      prod_website: ${{ steps.c.outputs.prod_website }}
+      can_deploy: ${{ steps.c.outputs.can_deploy }}
+      version: ${{ steps.c.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        env:
+          DEV: ${{ vars.FIREBASE_PROJECT_DEV }}
+          PROD: ${{ vars.FIREBASE_PROJECT_PROD }}
+          WEB_DEV: ${{ vars.LUXXETV_WEBSITE_DEV }}
+          WEB_PROD: ${{ vars.LUXXETV_WEBSITE_PROD }}
+          HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV != '' }}
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "dev_project=$DEV" >> "$GITHUB_OUTPUT"
+          echo "prod_project=$PROD" >> "$GITHUB_OUTPUT"
+          echo "dev_website=${WEB_DEV:-${DEV:+https://$DEV.web.app}}" >> "$GITHUB_OUTPUT"
+          echo "prod_website=${WEB_PROD:-${PROD:+https://$PROD.web.app}}" >> "$GITHUB_OUTPUT"
+          if [ -n "$DEV" ] && [ "$HAS_KEY" = "true" ]; then
+            echo "can_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Development deploy not configured::Set the FIREBASE_PROJECT_DEV variable and FIREBASE_SERVICE_ACCOUNT_DEV secret (see docs/DEPLOY.md). Tests and builds still run."
+          fi
+
+  installer:
+    name: Windows installer (${{ matrix.flavor }})
+    needs: [ci, config]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        flavor: [dev, prod]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Build installer
+        shell: bash
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          DEV_SITE: ${{ needs.config.outputs.dev_website }}
+          PROD_SITE: ${{ needs.config.outputs.prod_website }}
+        run: |
+          if [ "$FLAVOR" = "dev" ]; then site="$DEV_SITE"; envname=Development; else site="$PROD_SITE"; envname=Production; fi
+          if [ -z "$site" ]; then site="https://luxxetv-$FLAVOR.invalid"; echo "::warning::No $FLAVOR website configured; the $FLAVOR installer will not find its web app."; fi
+          export LUXXETV_WEBSITE="$site" LUXXETV_ENV="$envname"
+          echo "Building $envname installer for $site"
+          npm run dist
+          cat build-info.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.flavor }}
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+          retention-days: 30
+
+  web:
+    name: Web app bundles
+    needs: [config, installer]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - uses: actions/download-artifact@v4
+        with: { name: installer-dev, path: installer-dev }
+      - uses: actions/download-artifact@v4
+        with: { name: installer-prod, path: installer-prod }
+      - name: Build web app (dev + prod)
+        run: |
+          LUXXETV_ENV=Development LUXXETV_INSTALLER_DIR=installer-dev LUXXETV_WEB_OUT=web-dev LUXXETV_REQUIRE_INSTALLER=1 node scripts/build-web.js
+          LUXXETV_ENV=Production LUXXETV_INSTALLER_DIR=installer-prod LUXXETV_WEB_OUT=web-prod LUXXETV_REQUIRE_INSTALLER=1 node scripts/build-web.js
+      - uses: actions/upload-artifact@v4
+        with: { name: web-dev, path: web-dev, if-no-files-found: error, retention-days: 30 }
+      - uses: actions/upload-artifact@v4
+        with: { name: web-prod, path: web-prod, if-no-files-found: error, retention-days: 90 }
+
+  deploy:
+    name: Deploy to Development
+    needs: [config, web]
+    if: needs.config.outputs.can_deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: development
+      url: ${{ needs.config.outputs.dev_website }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: web-dev, path: dist-web }
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
+      - name: Deploy hosting + Firestore rules
+        env:
+          PROJECT: ${{ needs.config.outputs.dev_project }}
+        run: npx --yes firebase-tools@13.35.1 deploy --only hosting,firestore --project "$PROJECT" --non-interactive --message "dev ${GITHUB_SHA::7}"
+      - name: Smoke test
+        env:
+          SITE: ${{ needs.config.outputs.dev_website }}
+          PROJECT: ${{ needs.config.outputs.dev_project }}
+          VERSION: ${{ needs.config.outputs.version }}
+        run: bash scripts/smoke.sh "$SITE" "$PROJECT" "$VERSION" "${GITHUB_SHA::7}"
+      - name: Summary
+        env:
+          SITE: ${{ needs.config.outputs.dev_website }}
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          {
+            echo "## LuxxeTV $VERSION deployed to Development"
+            echo "- Web app: $SITE"
+            echo "- Server installer: $SITE/downloads/server/LuxxeTV-Server-Setup-$VERSION.exe"
+            echo "- Commit: ${GITHUB_SHA::7}"
+            echo "- Installed dev servers update themselves from $SITE/downloads/server/latest.yml"
+            echo "- Promote this build: Actions → Promote LuxxeTV > Prod → run id ${{ github.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY"

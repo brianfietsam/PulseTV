@@ -7,13 +7,13 @@
 web
 
 ## Users
-A household shares one LuxxeTV install running on a Windows PC. The owner sets it up and manages recordings at the desk (Electron window, mouse and keyboard). Household members watch live TV, browse the guide and play recordings from other screens: a parked Tesla (touchscreen Chromium browser, usually evenings), phones, tablets.
+A household shares one LuxxeTV Server running on a Windows PC (or a headless box). Everyone uses the LuxxeTV web app on Firebase Hosting, which reaches the server through a tunnel after a one-time pairing. The owner sets it up and manages recordings at the desk (Electron window, mouse and keyboard). Household members watch live TV, browse the guide and play recordings from other screens: a parked Tesla (touchscreen Chromium browser, usually evenings), phones, tablets.
 
 ## Product Purpose
 Turn an IPTV (Xtream Codes / M3U) subscription into a personal DVR and a browser-playable TV service: browse channels by category, see what is on, watch live, record shows now or in the future, and play recordings back on any screen. Success: finding a channel and starting playback or a recording takes a few taps, from a car seat or a desk.
 
 ## Positioning
-Not a streaming-service clone: it is the household's own DVR. Recording, the guide and playback are one surface, and credentials and transcoding stay on the owner's PC.
+Not a streaming-service clone: it is the household's own DVR. Recording, the guide and playback are one surface, and credentials and transcoding stay on the owner's PC. The cloud only helps devices find the PC; video goes straight from the PC to the viewer.
 
 ## Operating Context
 - Categories (hundreds, user-curated: some hidden), channels (thousands), EPG ~3 days ahead.
@@ -25,7 +25,9 @@ Not a streaming-service clone: it is the household's own DVR. Recording, the gui
 - Click a channel to open the player; right-click a program to record it (long-press on touch).
 - Favorites: star channels; stored on the PC so all devices share them.
 - Existing: schedule once/daily/weekly, recordings list, settings (playlist, categories show/hide, quality, web password).
-- No frameworks or build step: plain HTML/CSS/JS served by the Node server; hls.js is the only client library.
+- No frameworks or build step: plain HTML/CSS/JS served by the Node server and, unchanged except for mode.js, by Firebase Hosting; hls.js and Firebase Auth (from gstatic) are the only client libraries.
+- Admins pair accounts with one-time codes (admin or viewer); viewers cannot change settings, see provider links or install updates.
+- The server installs updates itself, only when nothing is recording, about to record, or playing.
 
 ## Product Principles
 1. Glance first: the guide answers "what is on" without a tap.
