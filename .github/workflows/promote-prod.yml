@@ -1,0 +1,114 @@
+name: Promote LuxxeTV > Prod
+
+# Manual: deploys the Production build of a commit that already passed "Deploy LuxxeTV > Dev"
+# (same commit, same tests; its installer points at the production web app). Nothing is rebuilt.
+# Production servers pick up the new installer from <prod site>/downloads/server/latest.yml and
+# install it themselves when idle.
+#
+# Needs: variable FIREBASE_PROJECT_PROD, secret FIREBASE_SERVICE_ACCOUNT_PROD (see docs/DEPLOY.md).
+# Add required reviewers to the "production" environment for an approval gate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run id of the "Deploy LuxxeTV > Dev" run to promote (blank = latest successful on main)'
+        required: false
+        default: ''
+      confirm:
+        description: 'Type PROMOTE to deploy to production'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: promote-prod
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote to Production
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.site.outputs.url }}
+    steps:
+      - name: Check confirmation and settings
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          PROJECT: ${{ vars.FIREBASE_PROJECT_PROD }}
+          HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD != '' }}
+        run: |
+          [ "$CONFIRM" = "PROMOTE" ] || { echo "::error::Type PROMOTE to confirm a production release."; exit 1; }
+          [ -n "$PROJECT" ] || { echo "::error::Set the FIREBASE_PROJECT_PROD repository variable (docs/DEPLOY.md)."; exit 1; }
+          [ "$HAS_KEY" = "true" ] || { echo "::error::Add the FIREBASE_SERVICE_ACCOUNT_PROD secret (docs/DEPLOY.md)."; exit 1; }
+
+      - name: Find the Development run to promote
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-dev.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id')
+          fi
+          [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ] || { echo "::error::No successful Deploy LuxxeTV > Dev run found."; exit 1; }
+          info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          name=$(jq -r .name <<<"$info"); concl=$(jq -r .conclusion <<<"$info"); sha=$(jq -r .head_sha <<<"$info"); branch=$(jq -r .head_branch <<<"$info")
+          [ "$name" = "Deploy LuxxeTV > Dev" ] || { echo "::error::Run $RUN_ID is \"$name\", not Deploy LuxxeTV > Dev."; exit 1; }
+          [ "$concl" = "success" ] || { echo "::error::Run $RUN_ID did not succeed ($concl): only validated builds are promoted."; exit 1; }
+          [ "$branch" = "main" ] || { echo "::error::Run $RUN_ID built $branch, not main."; exit 1; }
+          echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Promoting run $RUN_ID (commit ${sha::7})"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.run.outputs.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-prod
+          path: dist-web
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - name: Version being released
+        id: site
+        env:
+          PROJECT: ${{ vars.FIREBASE_PROJECT_PROD }}
+          WEB: ${{ vars.LUXXETV_WEBSITE_PROD }}
+        run: |
+          cat dist-web/version.json
+          echo "version=$(jq -r .version dist-web/version.json)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(jq -r .commit dist-web/version.json)" >> "$GITHUB_OUTPUT"
+          echo "url=${WEB:-https://$PROJECT.web.app}" >> "$GITHUB_OUTPUT"
+          grep -q '"environment": "Production"' dist-web/version.json || { echo "::error::Artifact is not a Production build"; exit 1; }
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD }}
+
+      - name: Deploy hosting + Firestore rules
+        env:
+          PROJECT: ${{ vars.FIREBASE_PROJECT_PROD }}
+          VERSION: ${{ steps.site.outputs.version }}
+          COMMIT: ${{ steps.site.outputs.commit }}
+        run: npx --yes firebase-tools@13.35.1 deploy --only hosting,firestore --project "$PROJECT" --non-interactive --message "prod $VERSION ($COMMIT)"
+
+      - name: Smoke test
+        env:
+          SITE: ${{ steps.site.outputs.url }}
+          PROJECT: ${{ vars.FIREBASE_PROJECT_PROD }}
+        run: bash scripts/smoke.sh "$SITE" "$PROJECT" "${{ steps.site.outputs.version }}" "${{ steps.site.outputs.commit }}"
+
+      - name: Summary
+        run: |
+          {
+            echo "## LuxxeTV ${{ steps.site.outputs.version }} promoted to Production"
+            echo "- Web app: ${{ steps.site.outputs.url }}"
+            echo "- Commit: ${{ steps.site.outputs.commit }} (from Development run ${{ steps.run.outputs.id }})"
+            echo "- Server installer: ${{ steps.site.outputs.url }}/downloads/server/LuxxeTV-Server-Setup-${{ steps.site.outputs.version }}.exe"
+            echo "- Production servers install the update automatically when idle."
+          } >> "$GITHUB_STEP_SUMMARY"

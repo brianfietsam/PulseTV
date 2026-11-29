@@ -20,7 +20,9 @@ function buildInfo() {
     version: pkg.version,
     commit: commit.slice(0, 7),
     buildDate: file.buildDate || null,
-    environment: process.env.LUXXETV_ENV || (process.versions.electron ? 'Desktop' : 'Server'),
+    environment: process.env.LUXXETV_ENV || file.environment || (process.versions.electron ? 'Windows app' : 'Server'),
+    // The LuxxeTV web app this build belongs to: its Firebase directory and its installer/update feed.
+    website: process.env.LUXXETV_WEBSITE || file.website || '',
   };
   return cached;
 }

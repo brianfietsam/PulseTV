@@ -1,0 +1,175 @@
+'use strict';
+// Browser test of the web app as deployed to Firebase Hosting (dist-web/, cloud mode):
+// sign in (Firebase Auth stubbed) -> pair with a code -> guide loads from the server through its
+// "tunnel" -> live playback with a tokenized stream -> settings panels -> folder picker -> sign out.
+// Run: npm run build:web && node test/cloud-ui.js   (needs Playwright + Chromium)
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const net = require('net');
+const http = require('http');
+const { chromium } = require('playwright');
+const { startMockFirebase } = require('./mock-firebase');
+const { startMock } = require('./mock-xtream');
+const { findFfmpeg } = require('../server/ffmpeg');
+
+const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1; } else console.log('ok  -', m); };
+const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const WEB = path.join(__dirname, '..', 'dist-web');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.yml': 'text/yaml' };
+
+// Stand-in for the gstatic Firebase SDK modules: a signed-in-on-click Google account.
+const FAKE_APP = 'export function initializeApp(c) { return { options: c }; }';
+const FAKE_AUTH = (token) => `
+const mk = () => ({ uid: 'dave', email: 'dave@example.com', displayName: 'Dave', getIdToken: async () => ${JSON.stringify(token)} });
+let user = sessionStorage.getItem('fake-user') ? mk() : null; const subs = [];   // persists like real Firebase Auth
+const fire = () => subs.forEach((f) => f(user));
+export function getAuth() { return { get currentUser() { return user; } }; }
+export class GoogleAuthProvider {}
+export function onAuthStateChanged(a, f) { subs.push(f); setTimeout(() => f(user), 0); return () => {}; }
+export async function getRedirectResult() { return null; }
+export async function signInWithPopup() { user = mk(); sessionStorage.setItem('fake-user', '1'); fire(); return { user }; }
+export async function signInWithRedirect() {}
+export async function signInWithEmailAndPassword() { const e = new Error('bad'); e.code = 'auth/invalid-credential'; throw e; }
+export async function createUserWithEmailAndPassword() {}
+export async function sendPasswordResetEmail() {}
+export async function signOut() { user = null; sessionStorage.removeItem('fake-user'); fire(); }
+`;
+
+(async () => {
+  if (!fs.existsSync(path.join(WEB, 'mode.js'))) throw new Error('Run npm run build:web first');
+  const ff = findFfmpeg('');
+  const fb = await startMockFirebase();
+  Object.assign(process.env, { LUXXETV_IDENTITY_BASE: fb.base, LUXXETV_SECURETOKEN_BASE: fb.base, LUXXETV_FIRESTORE_BASE: fb.base, LUXXETV_TUNNEL_NOCHECK: '1' });
+  const xport = await freePort();
+  const mock = await startMock(xport, ff.path);
+
+  // static host for dist-web (plays Firebase Hosting), with the reserved init.json
+  const site = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/__/firebase/init.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ apiKey: 'mock-key', projectId: fb.projectId, authDomain: 'x' })); }
+    let f = path.join(WEB, decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname));
+    if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
+    fs.createReadStream(f).pipe(res);
+  });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  const siteUrl = `http://127.0.0.1:${site.address().port}`;
+  process.env.LUXXETV_ALLOWED_ORIGINS = siteUrl;
+
+  const { start } = require('../server');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ltv-ui-'));
+  const dataDir = path.join(tmp, 'data');
+  const port = await freePort();
+  const pub = `http://localhost:${port}`;
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(path.join(tmp, 'media', 'Movies'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
+    port, recordDir: path.join(tmp, 'rec'), downloadDir: path.join(tmp, 'media'),
+    source: { type: 'xtream', server: `http://127.0.0.1:${xport}`, username: 'u', password: 'p' },
+    remote: { tunnel: 'manual', publicUrl: pub, website: fb.base, serverName: 'Test PC' },
+  }));
+  const app = await start({ dataDir, port });
+  await new Promise((r) => { const t = setInterval(() => { if (app.remote.status().state === 'online') { clearInterval(t); r(); } }, 100); });
+  const pair = await (await fetch(`http://127.0.0.1:${port}/api/remote/pairing`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"role":"admin"}' })).json();
+
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript((b) => { window.LUXXE_FIRESTORE_BASE = b; }, fb.base);
+  const tok = fb.personToken('dave');
+  await page.route('https://www.gstatic.com/firebasejs/**', (route) => {
+    const body = route.request().url().endsWith('firebase-auth.js') ? FAKE_AUTH(tok) : FAKE_APP;
+    route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
+  });
+  // The tunnel: requests to the server's public address arrive "from the internet".
+  await page.route(`${pub}/**`, (route) => route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': '198.51.100.9' } }));
+
+  await page.goto(siteUrl + '/');
+  await page.waitForSelector('#clSignin:not([hidden])');
+  ok(await page.isVisible('#clGoogle'), 'cloud mode shows the sign-in screen');
+  await page.fill('#clEmail', 'x@example.com'); await page.fill('#clPw', 'nope');
+  await page.click('#clSignIn');
+  await page.waitForFunction(() => /Wrong email or password/.test(document.querySelector('#clMsg').textContent));
+  ok(true, 'email sign-in errors are explained');
+  await page.click('#clGoogle');
+  await page.waitForSelector('#clPair:not([hidden])');
+  ok(true, 'a new account goes straight to pairing');
+  ok(/not been published/.test(await page.textContent('#clDownload')), 'pairing screen explains the installer is not on the site yet');
+  if (process.env.SHOT_DIR) { await page.setViewportSize({ width: 390, height: 780 }); await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'pair-phone.png') }); await page.setViewportSize({ width: 1280, height: 800 }); }
+  await page.fill('#clCode', 'WRONG123');
+  await page.click('#clPairForm button.solid');
+  await page.waitForFunction(() => /not valid|expired/.test(document.querySelector('#clMsg').textContent));
+  ok(true, 'a wrong code is reported');
+  await page.fill('#clCode', pair.code);
+  await page.click('#clPairForm button.solid');
+  await page.waitForSelector('#cloud', { state: 'hidden' });
+  ok(true, 'pairing opens the app');
+  await page.waitForFunction(() => document.querySelector('#rows .empty, #rows .grow'), null, { timeout: 30000 });
+  await page.fill('#gq', 'test');   // search: the first category in the mock has no guide data
+  await page.waitForSelector('.grow .chan', { timeout: 30000 });
+  ok((await page.textContent('#rows')).includes('Test Pattern HD'), 'the guide loads from the server through the tunnel');
+
+  await page.click('.grow .chan');
+  await page.waitForFunction(() => { const v = document.querySelector('#video'); return v && v.readyState >= 2; }, null, { timeout: 45000 }).catch(() => {});
+  const playing = await page.evaluate(() => document.querySelector('#video').readyState);
+  ok(playing >= 2, `live channel plays in the web app (readyState ${playing})`);
+  await page.click('#stClose');
+
+  await page.click('#pivot [data-view="settings"]');
+  await page.waitForSelector('#remotePanel:not([hidden])');
+  ok(await page.isVisible('#account') && /dave@example\.com/.test(await page.textContent('#acWho')), 'settings shows the signed-in account');
+  await page.waitForFunction(() => /online/.test(document.querySelector('#rmStatus').textContent));
+  ok((await page.textContent('#rmStatus')).includes(pub), 'remote access panel shows the tunnel address');
+  ok(/dave@example\.com/.test(await page.textContent('#rmMembers')), 'paired accounts listed');
+  ok(await page.isVisible('#updatePanel'), 'updates panel shown');
+  await page.click('#browseDl');
+  await page.waitForSelector('#picker:not([hidden])');
+  await page.waitForFunction(() => document.querySelectorAll('#pkList button').length > 0);
+  await page.fill('#pkPath', path.join(tmp, 'media')); await page.click('#pkGo');
+  await page.waitForFunction(() => [...document.querySelectorAll('#pkList button')].some((b) => /Movies/.test(b.textContent)));
+  await page.click('#pkList button');
+  await page.click('#pkUse');
+  ok((await page.inputValue('#sDlDir')) === path.join(tmp, 'media', 'Movies'), 'folder picker browses the server and fills the field');
+
+  if (process.env.SHOT_DIR) {
+    await page.locator('#remotePanel').screenshot({ path: path.join(process.env.SHOT_DIR, 'remote-panel.png') });
+    await page.locator('#updatePanel').screenshot({ path: path.join(process.env.SHOT_DIR, 'update-panel.png') });
+  }
+
+  // a reload reuses the saved session (no pairing again)
+  await page.reload();
+  await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector('#rows .empty, #rows .grow'), null, { timeout: 30000 });
+  ok(true, 'reload reconnects to the last server without pairing again');
+
+  await page.click('#pivot [data-view="settings"]');
+  await page.click('#account .clSignOut');
+  await page.waitForSelector('#clSignin:not([hidden])');
+  ok(true, 'sign out returns to the sign-in screen');
+
+  // ---- local mode: the server's own page (what the Windows app window shows) ----
+  const lp = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  lp.on('console', (m) => { if (m.type() === 'error') errors.push('[local] ' + m.text()); });
+  lp.on('pageerror', (e) => errors.push('[local] ' + e.message));
+  await lp.goto(`http://127.0.0.1:${port}/`);
+  await lp.waitForFunction(() => document.querySelector('#rows .empty, #rows .grow'), null, { timeout: 30000 });
+  ok(await lp.evaluate(() => !Remote.cloud && Remote.role === 'admin') && await lp.isHidden('#cloud') && await lp.isHidden('#login'), 'local page opens without sign-in on the PC');
+  await lp.click('#pivot [data-view="settings"]');
+  await lp.waitForSelector('#remotePanel:not([hidden])');
+  ok(await lp.isHidden('#account') && await lp.isVisible('#setForm'), 'local page: settings and remote access, no cloud account panel');
+  await lp.click('#rmPair');
+  await lp.waitForSelector('#rmCode:not([hidden])');
+  ok(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test((await lp.textContent('#rmCode b')).trim()), 'pairing code made from the PC');
+  await lp.close();
+
+  const real = errors.filter((e) => !/Failed to load resource|ERR_ABORTED/.test(e));
+  ok(!real.length, 'no console errors' + (real.length ? ': ' + real.join(' | ') : ''));
+
+  await browser.close(); await app.shutdown(); mock.close(); fb.close(); site.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(process.exitCode ? 'FAILED' : 'ALL PASSED');
+  process.exit(process.exitCode || 0);
+})().catch((e) => { console.error(e); process.exit(1); });

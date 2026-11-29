@@ -1,17 +1,20 @@
 {
   "name": "luxxetv",
-  "version": "1.3.0",
-  "description": "LuxxeTV - Xtream Codes DVR with a Tesla-friendly web player",
+  "version": "2.0.0",
+  "description": "LuxxeTV Server - records and serves your IPTV, controlled from the LuxxeTV web app",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
     "serve": "node server/standalone.js",
     "mock": "node test/mock-xtream.js",
-    "test": "node test/e2e.js",
+    "test": "node test/e2e.js && node test/remote.js",
+    "build:web": "node scripts/build-web.js",
     "predist": "node scripts/build-info.js",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win --publish never",
+    "test:ui": "node scripts/build-web.js && node test/cloud-ui.js"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "express": "^4.21.2",
     "hls.js": "^1.5.20"
   },
@@ -21,9 +24,38 @@
   },
   "build": {
     "appId": "com.luxxetv.dvr",
-    "productName": "LuxxeTV",
-    "files": ["electron/**", "server/**", "public/**", "assets/**", "build-info.json", "node_modules/hls.js/dist/hls.min.js"],
-    "win": { "target": ["nsis", "portable"], "icon": "assets/icon.png" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+    "productName": "LuxxeTV Server",
+    "executableName": "LuxxeTV Server",
+    "files": [
+      "electron/**",
+      "server/**",
+      "public/**",
+      "assets/**",
+      "build-info.json",
+      "node_modules/hls.js/dist/hls.min.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "LuxxeTV-Server-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "shortcutName": "LuxxeTV Server",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "${env.LUXXETV_WEBSITE}/downloads/server",
+        "channel": "latest"
+      }
+    ]
   }
 }

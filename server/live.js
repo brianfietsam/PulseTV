@@ -16,9 +16,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // On-demand live restreaming: IPTV MPEG-TS -> H.264/AAC HLS that browsers (incl. Tesla) can play.
 class Live {
-  constructor({ cfg, sources, getFfmpeg }) {
+  constructor({ cfg, sources, getFfmpeg, dataDir }) {
     this.cfg = cfg; this.sources = sources; this.getFfmpeg = getFfmpeg;
-    this.root = path.join(os.tmpdir(), 'luxxetv-live');
+    // One temp folder per server install, so two servers on one machine never share stream files.
+    const key = dataDir ? '-' + require('crypto').createHash('sha1').update(path.resolve(dataDir)).digest('hex').slice(0, 8) : '';
+    this.root = path.join(os.tmpdir(), 'luxxetv-live' + key);
     this.sessions = new Map();
     this.vod = new Map();
     fs.rmSync(this.root, { recursive: true, force: true });

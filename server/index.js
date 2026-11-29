@@ -18,6 +18,10 @@ const { Watchlist } = require('./watchlist');
 const { Shows, MONITOR, NEW_SEASONS } = require('./shows');
 const { Progress } = require('./progress');
 const { buildInfo } = require('./version');
+const { Tunnel, PROVIDERS, cleanUrl } = require('./tunnel');
+const { Remote, ROLES } = require('./remote');
+const { Updater } = require('./updater');
+const { listDirs } = require('./fsbrowse');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const HLS_JS = path.join(require.resolve('hls.js/package.json'), '..', 'dist', 'hls.min.js');
@@ -26,17 +30,21 @@ function isPrivateIp(ip) {
   ip = (ip || '').replace(/^::ffff:/, '');
   return ip === '::1' || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip);
 }
-const forwarded = (req) => !!(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers['forwarded']);
-const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => res.status(500).json({ error: e.message }));
+const forwarded = (req) => !!(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers['forwarded'] || req.headers['x-real-ip']);
+const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => res.status(e.status && e.status >= 400 && e.status < 600 ? e.status : 500).json({ error: e.message }));
+const SEGMENT = /^seg_\d+\.ts$/;
+// Media players cannot send headers, so a remote session token rides along as ?t= on every segment.
+const tokenizePlaylist = (text, token) => (token ? String(text).replace(/^(seg_\d+\.ts)[ \t\r]*$/gm, `$1?t=${encodeURIComponent(token)}`) : String(text));
 
-async function start({ dataDir, port }) {
+// shell: optional host integration, e.g. the Windows app passes { kind: 'electron', check, install } for auto-updates.
+async function start({ dataDir, port, shell }) {
   const cfg = new Config(dataDir);
   const sources = new Sources(cfg, dataDir);
   let ffmpeg = findFfmpeg(cfg.get().ffmpegPath);
   const getFfmpeg = () => ffmpeg;
   const epg = new Epg({ cfg, sources, dataDir });
   const recorder = new Recorder({ cfg, sources, getFfmpeg });
-  const live = new Live({ cfg, sources, getFfmpeg });
+  const live = new Live({ cfg, sources, getFfmpeg, dataDir });
   const scheduler = new Scheduler({ cfg, dataDir, recorder, sources });
   const tmdb = new Tmdb({ cfg, dataDir });
   const vod = new Vod({ cfg, sources, tmdb, dataDir });
@@ -53,21 +61,98 @@ async function start({ dataDir, port }) {
   const authToken = () => crypto.createHmac('sha256', cfg.get().sessionSecret).update('luxxetv-ok:' + cfg.get().webPassword).digest('hex');
   const cookieOf = (req) => Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));
   const setAuthCookie = (res) => res.setHeader('Set-Cookie', `ltv=${authToken()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 86400}`);
-  const authed = (req) => {
-    if (!cfg.get().webPassword) return true;
+  const passwordOk = (req) => {
     const t = cookieOf(req).ltv || '';
     const a = Buffer.from(t), b = Buffer.from(authToken());
     return a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+
+  // ---- remote access: tunnel + cloud link + auto-update ----
+  const instanceId = crypto.randomBytes(12).toString('hex');   // lets the tunnel health check recognise this very process
+  let server = null;
+  let remote = null;
+  const tunnel = new Tunnel({ cfg, dataDir, instanceId, getPort: () => server.address().port, defaultProvider: () => (remote && remote.website() ? 'cloudflare' : 'none') });
+  const busyReason = () => {
+    if (recorder.status().active.length) return 'a recording is running';
+    const soon = Date.now() + 15 * 60000, pad = (cfg.get().padBeforeMin || 0) * 60000;
+    if (scheduler.list().some((it) => it.start - pad <= soon && it.end > Date.now())) return 'a scheduled recording starts soon';
+    if (live.sessions.size || live.vod.size) return 'someone is watching';
+    if (downloads.shrinking) return 'a download is being shrunk';
+    return '';
+  };
+  let updater = null;
+  remote = new Remote({ cfg, dataDir, tunnel, defaultWebsite: () => buildInfo().website, info: () => ({ ...buildInfo(), update: updater && updater.status() }), isBusyInfo: () => ({ recording: recorder.status().active.length }) });
+  updater = new Updater({ cfg, current: buildInfo().version, website: () => remote.website(), shell, busy: busyReason });
+
+  const publicHost = (req) => {
+    const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+    if (/\.(trycloudflare\.com|ts\.net)$/.test(h)) return true;
+    const u = tunnel.url();
+    try { return !!u && new URL(u).hostname === h; } catch { return false; }
+  };
+  const isRemote = (req) => !isPrivateIp(req.socket.remoteAddress) || forwarded(req) || publicHost(req);
+  const bearer = (req) => {
+    const h = String(req.headers.authorization || '');
+    if (h.startsWith('Bearer ')) return h.slice(7).trim();
+    return typeof req.query.t === 'string' ? req.query.t : '';
+  };
+  // Who is asking: the PC itself / LAN (no password), a password-cookie browser, or a paired web-app user.
+  const principal = (req) => {
+    if (req._who !== undefined) return req._who;
+    let who = null;
+    const tok = bearer(req);
+    if (tok) who = remote.verify(tok);
+    if (!who && cfg.get().webPassword && passwordOk(req)) who = { kind: 'password', role: 'admin' };
+    if (!who && !cfg.get().webPassword && !isRemote(req)) who = { kind: 'local', role: 'admin' };
+    req._who = who;
+    return who;
+  };
+  const authed = (req) => !!principal(req);
+  const isAdmin = (req) => (principal(req) || {}).role === 'admin';
+  const admin = (req, res, next) => (isAdmin(req) ? next() : res.status(403).json({ error: 'Only an admin of this server can do that' }));
+
+  // Browsers allowed to call this server cross-origin: the LuxxeTV web app (and its preview channels).
+  const allowedOrigin = (origin) => {
+    if (!origin) return false;
+    const extra = [...(cfg.get().remote && cfg.get().remote.allowedOrigins || []), ...String(process.env.LUXXETV_ALLOWED_ORIGINS || '').split(',')].map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+    if (extra.includes(origin)) return true;
+    const site = remote.website();
+    try { if (site && new URL(site).origin === origin) return true; } catch { /* bad setting */ }
+    const pid = remote.status().projectId;
+    if (pid) {
+      const esc = pid.replace(/[^a-z0-9-]/gi, '');
+      if (new RegExp(`^https://${esc}(--[a-z0-9-]+)?\\.(web\\.app|firebaseapp\\.com)$`, 'i').test(origin)) return true;
+    }
+    return false;
   };
 
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '256kb' }));
 
-  // Without a password the server is LAN-only; with one it may be exposed (tunnel / port-forward).
   app.use((req, res, next) => {
-    if (!cfg.get().webPassword && (!isPrivateIp(req.socket.remoteAddress) || forwarded(req))) {
-      return res.status(403).send('LuxxeTV: set a web password in Settings to allow access from outside your home network.');
+    const origin = req.headers.origin;
+    if (allowedOrigin(origin)) {
+      res.set({
+        'Access-Control-Allow-Origin': origin, Vary: 'Origin',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+        'Access-Control-Max-Age': '600',
+      });
+      if (req.headers['access-control-request-private-network']) res.set('Access-Control-Allow-Private-Network', 'true');
+    }
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    next();
+  });
+
+  // Endpoints the web app uses to sign in; they check their own credentials.
+  const OPEN = new Set(['/api/remote/ping', '/api/remote/challenge', '/api/remote/session', '/api/remote/pair', '/api/auth']);
+
+  // Without a password the server is LAN-only, except for paired web-app users with a session token.
+  app.use((req, res, next) => {
+    if (!cfg.get().webPassword && isRemote(req) && !OPEN.has(req.path) && !principal(req)) {
+      return res.status(403).send('LuxxeTV: open it from the LuxxeTV web app, or set a web password in Settings to allow access from outside your home network.');
     }
     next();
   });
@@ -92,13 +177,25 @@ async function start({ dataDir, port }) {
     f.n++; if (f.n >= 5) f.until = Date.now() + Math.min(60000, 2000 * f.n); failures.set(ip, f);
     res.status(401).json({ error: 'Wrong password' });
   }));
-  app.get('/api/auth', (req, res) => res.json({ ok: authed(req), passwordSet: !!cfg.get().webPassword }));
+  app.get('/api/auth', (req, res) => {
+    const who = principal(req);
+    res.json({ ok: !!who, passwordSet: !!cfg.get().webPassword, kind: who ? who.kind : null, role: who ? who.role : null });
+  });
+
+  // ---- web app sign-in (see server/remote.js) ----
+  app.get('/api/remote/ping', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ok: true, instance: instanceId, serverId: remote.serverId() }); });
+  app.post('/api/remote/challenge', wrap(async (req, res) => res.json(remote.challenge())));
+  // Rate limits are per client; behind a tunnel the client is in the proxy headers.
+  const clientKey = (req) => [req.socket.remoteAddress, req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()].join('|');
+  app.post('/api/remote/session', wrap(async (req, res) => res.json(await remote.session(req.body || {}, clientKey(req)))));
+  app.post('/api/remote/pair', wrap(async (req, res) => res.json(await remote.pair(req.body || {}, clientKey(req)))));
 
   app.use(express.static(PUBLIC));
   app.get('/vendor/hls.min.js', (req, res) => res.sendFile(HLS_JS));
 
   const guard = (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: 'auth' }));
   app.use(['/api', '/live', '/rec', '/dl', '/vodplay'], guard);
+  app.use('/api/fs', admin);
 
   // ---- channels ----
   app.get('/api/categories', wrap(async (req, res) => {
@@ -305,26 +402,26 @@ async function start({ dataDir, port }) {
   });
 
   // ---- live HLS for the web player ----
-  async function sendLivePlaylist(id, res) {
+  async function sendLivePlaylist(id, req, res) {
     const s = await live.ensure(id);
     const f = await live.waitPlaylist(s);
     if (!f) return res.status(502).json({ error: 'Stream failed to start', detail: s.err.split('\n').pop() });
     live.touch(id);
     res.set({ 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' });
-    res.send(fs.readFileSync(f));
+    res.send(tokenizePlaylist(fs.readFileSync(f, 'utf8'), typeof req.query.t === 'string' ? req.query.t : ''));
   }
   function sendLiveSegment(id, file, res) {
-    if (!/^seg_\d+\.ts$/.test(file)) return res.status(404).end();
+    if (!SEGMENT.test(file)) return res.status(404).end();
     live.touch(id);
     res.set('Cache-Control', 'no-store');
     res.sendFile(path.join(live.dirFor(id), file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
   }
-  app.get('/live/:id/index.m3u8', wrap((req, res) => sendLivePlaylist(req.params.id, res)));
+  app.get('/live/:id/index.m3u8', wrap((req, res) => sendLivePlaylist(req.params.id, req, res)));
   app.get('/live/:id/:file', (req, res) => sendLiveSegment(req.params.id, req.params.file, res));
 
   // Direct provider link for one channel, for sharing with other players (VLC, TiviMate…).
   // It contains the provider login, so it is only handed to signed-in users and only on request.
-  app.get('/api/share/:id', wrap(async (req, res) => {
+  app.get('/api/share/:id', admin, wrap(async (req, res) => {
     const ch = await sources.getChannel(req.params.id);
     if (!ch) return res.status(404).json({ error: 'Unknown channel' });
     res.json({ url: await sources.streamUrl(ch.id), name: ch.name });
@@ -360,10 +457,10 @@ async function start({ dataDir, port }) {
     const f = await live.waitPlaylist(s, 45000);
     if (!f) return res.status(502).json({ error: 'Could not convert this video', detail: s.err.split('\n').pop() });
     res.set({ 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' });
-    res.send(fs.readFileSync(f));
+    res.send(tokenizePlaylist(fs.readFileSync(f, 'utf8'), typeof req.query.t === 'string' ? req.query.t : ''));
   }));
   app.get('/vodplay/:key/:file', (req, res) => {
-    if (!/^seg_\d+\.ts$/.test(req.params.file)) return res.status(404).end();
+    if (!SEGMENT.test(req.params.file)) return res.status(404).end();
     const s = live.vod.get(req.params.key);
     if (!s) return res.status(404).end();
     s.last = Date.now();
@@ -373,15 +470,16 @@ async function start({ dataDir, port }) {
   // ---- settings / system ----
   app.get('/api/settings', (req, res) => {
     const c = JSON.parse(JSON.stringify(cfg.get()));
-    delete c.sessionSecret;
+    delete c.sessionSecret; delete c.remote;
     c.source.passwordSet = !!c.source.password; c.source.password = '';
     c.webPasswordSet = !!c.webPassword; c.webPassword = '';
     c.tmdbKeySet = !!c.tmdbKey; c.tmdbKey = '';
     res.json(c);
   });
-  app.put('/api/settings', wrap(async (req, res) => {
+  app.put('/api/settings', admin, wrap(async (req, res) => {
     const p = { ...req.body };
-    delete p.sessionSecret;
+    delete p.sessionSecret; delete p.remote;   // remote access has its own admin endpoint
+    if (p.autoUpdate !== undefined) p.autoUpdate = !!p.autoUpdate;
     if (p.source && !p.source.password) delete p.source.password;      // blank = keep
     if (p.webPassword === '') delete p.webPassword;                    // blank = keep
     if (p.clearWebPassword) { p.webPassword = ''; delete p.clearWebPassword; }
@@ -403,27 +501,85 @@ async function start({ dataDir, port }) {
     cfg.update(p);
     sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate();
     ffmpeg = findFfmpeg(cfg.get().ffmpegPath);
-    if (p.webPassword) setAuthCookie(res);   // keep the current browser logged in
+    if (p.webPassword && (principal(req) || {}).kind !== 'remote') setAuthCookie(res);   // keep the current browser logged in
     res.json({ ok: true, restartNeeded: p.port !== undefined || p.listenAll !== undefined });
   }));
   app.get('/api/system', (req, res) => res.json({
     ffmpeg: ffmpeg && ffmpeg.version, ffmpegPath: ffmpeg && ffmpeg.path,
     encoders: ffmpeg ? listEncoders(ffmpeg.path) : [],
-    port: server.address().port,
+    port: server.address().port, platform: process.platform, serverName: remote.name(),
     ...buildInfo(),
   }));
 
+  // ---- remote access (admin) ----
+  const remoteSettings = () => {
+    const r = { tunnel: tunnel.provider(), publicUrl: '', cloudflaredPath: '', tailscaleMode: 'funnel', tailscalePath: '', website: '', serverName: '', ...(cfg.get().remote || {}) };
+    r.cloudflareTokenSet = !!r.cloudflareToken; delete r.cloudflareToken;
+    r.tunnel = tunnel.provider();
+    return r;
+  };
+  app.get('/api/remote', admin, (req, res) => res.json({
+    cloud: remote.status(), tunnel: tunnel.status(), settings: remoteSettings(), providers: PROVIDERS,
+    roles: ROLES, you: principal(req),
+  }));
+  app.put('/api/remote/settings', admin, wrap(async (req, res) => {
+    const b = req.body || {};
+    const before = { ...(cfg.get().remote || {}) };
+    const next = { ...before };
+    if (b.tunnel !== undefined) { if (!PROVIDERS.includes(b.tunnel)) return res.status(400).json({ error: 'Unknown tunnel type' }); next.tunnel = b.tunnel; }
+    if (b.publicUrl !== undefined) {
+      const u = cleanUrl(b.publicUrl);
+      if (b.publicUrl && !/^https:\/\//.test(u)) return res.status(400).json({ error: 'The public address must start with https://' });
+      next.publicUrl = u;
+    }
+    if (b.website !== undefined) {
+      const w = String(b.website || '').trim() ? cleanUrl(b.website) : '';
+      if (w && !/^https:\/\//.test(w) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(w)) return res.status(400).json({ error: 'The website must be an https:// address' });
+      next.website = w;
+    }
+    if (b.cloudflareToken) next.cloudflareToken = String(b.cloudflareToken).trim();
+    if (b.clearCloudflareToken) next.cloudflareToken = '';
+    for (const k of ['cloudflaredPath', 'tailscalePath', 'serverName']) if (b[k] !== undefined) next[k] = String(b[k] || '').trim().slice(0, 500);
+    if (b.tailscaleMode !== undefined) next.tailscaleMode = b.tailscaleMode === 'serve' ? 'serve' : 'funnel';
+    cfg.update({ remote: next });
+    const changed = (keys) => keys.some((k) => String(before[k] || '') !== String(next[k] || ''));
+    if (changed(['website'])) await remote.restart();
+    if (changed(['tunnel', 'publicUrl', 'cloudflareToken', 'cloudflaredPath', 'tailscaleMode', 'tailscalePath', 'website'])) await tunnel.restart();
+    remote.syncSoon();
+    res.json({ ok: true, cloud: remote.status(), tunnel: tunnel.status(), settings: remoteSettings() });
+  }));
+  app.post('/api/remote/tunnel/restart', admin, wrap(async (req, res) => { await tunnel.restart(); res.json(tunnel.status()); }));
+  app.post('/api/remote/pairing', admin, wrap(async (req, res) => res.json(await remote.createPairing((req.body || {}).role))));
+  app.delete('/api/remote/pairing', admin, wrap(async (req, res) => { await remote.cancelPairing(); res.json({ ok: true }); }));
+  app.delete('/api/remote/members/:uid', admin, wrap(async (req, res) => res.json({ ok: await remote.removeMember(req.params.uid) })));
+  app.put('/api/remote/members/:uid', admin, (req, res) => res.json({ ok: remote.setRole(req.params.uid, (req.body || {}).role) }));
+
+  // ---- updates ----
+  app.get('/api/update', (req, res) => res.json({ ...updater.status(), busy: busyReason() }));
+  app.post('/api/update/check', admin, wrap(async (req, res) => res.json(await updater.check())));
+  app.post('/api/update/install', admin, wrap(async (req, res) => { await updater.install({ force: !!(req.body || {}).force }); res.json({ ok: true }); }));
+
+  // ---- folder picker for the web app (it cannot open a native dialog on the server) ----
+  app.get('/api/fs', wrap(async (req, res) => res.json(await listDirs(req.query.path))));
+
   const listenPort = port !== undefined ? port : cfg.get().port;
   const host = cfg.get().listenAll ? '0.0.0.0' : '127.0.0.1';
-  const server = await new Promise((resolve, reject) => {
+  server = await new Promise((resolve, reject) => {
     const s = app.listen(listenPort, host, () => resolve(s));
     s.once('error', reject);
   });
   server.requestTimeout = 0;
 
+  tunnel.start();
+  remote.start().catch(() => {});
+  updater.start();
+
   return {
-    port: server.address().port, desktopToken, cfg, recorder,
+    port: server.address().port, desktopToken, cfg, recorder, remote, tunnel, updater, busyReason,
     async shutdown() {
+      updater.stop();
+      await remote.stop().catch(() => {});
+      await tunnel.stop().catch(() => {});
       scheduler.shutdown(); live.shutdown(); downloads.shutdown(); watchlist.shutdown(); shows.shutdown(); progress.shutdown();
       await recorder.stopAll();
       server.close();

@@ -159,9 +159,9 @@ async function loadWatchlist() {
     const acts = [];
     if (w.playable) acts.push(el('button', { type: 'button', className: 'solid', textContent: '▶ Play', onclick: () => {
       stageChan = null;
-      openStage(w.title, [el('a', { className: 'btn', href: `/dl/movie/${w.tmdbId}?download=1`, textContent: 'download' })], `/dl/movie/${w.tmdbId}`);
+      openStage(w.title, [el('a', { className: 'btn', href: media(`/dl/movie/${w.tmdbId}?download=1`), textContent: 'download' })], `/dl/movie/${w.tmdbId}`);
     } }));
-    else if (w.status === 'done') acts.push(el('a', { className: 'btn', href: `/dl/movie/${w.tmdbId}?download=1`, textContent: 'Download file' }));
+    else if (w.status === 'done') acts.push(el('a', { className: 'btn', href: media(`/dl/movie/${w.tmdbId}?download=1`), textContent: 'Download file' }));
     if (w.status === 'failed') acts.push(el('button', { type: 'button', textContent: 'Retry', onclick: async () => { await api(`/api/watchlist/${w.tmdbId}/retry`, { method: 'POST' }); loadWatchlist(); } }));
     acts.push(el('button', { type: 'button', textContent: 'Remove', onclick: async () => {
       const del = w.status === 'done' && confirm(`Also delete the downloaded file?\n\n${w.file}\n\nOK = delete file, Cancel = keep file`);

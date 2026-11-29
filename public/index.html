@@ -277,6 +277,58 @@
       <p id="installHelp" class="muted"></p>
       <button type="button" id="installBtn" class="solid" hidden>install LuxxeTV</button>
     </div>
+    <div id="account" class="panel" hidden>
+      <h2>your account</h2>
+      <p id="acWho" class="muted"></p>
+      <p id="acServer" class="muted"></p>
+      <div class="row wrap">
+        <button type="button" id="acSwitch">switch server</button>
+        <button type="button" class="clSignOut">sign out</button>
+      </div>
+    </div>
+    <div id="remotePanel" class="panel" hidden>
+      <h2>remote access</h2>
+      <p class="muted">Open LuxxeTV from anywhere at the web app address below. This server keeps a secure tunnel open and shows up in the web app once you pair your account with a code.</p>
+      <div id="rmStatus" class="status"></div>
+      <h2>pair a device or account</h2>
+      <p class="muted">Make a code, then in the web app sign in and enter it. Codes work once and expire after 15 minutes.</p>
+      <div class="row wrap">
+        <select id="rmRole" aria-label="Access for the new account"><option value="admin">full control (admin)</option><option value="viewer">watch &amp; record only (viewer)</option></select>
+        <button type="button" id="rmPair" class="solid">make pairing code</button>
+      </div>
+      <div id="rmCode" class="code" hidden></div>
+      <div id="rmMembers"></div>
+      <h2>connection</h2>
+      <form id="rmForm">
+        <label>Tunnel
+          <select id="rmTunnel">
+            <option value="cloudflare">Cloudflare quick tunnel (automatic, no account)</option>
+            <option value="cloudflare-token">Cloudflare named tunnel (your own hostname)</option>
+            <option value="tailscale">Tailscale Funnel / Serve</option>
+            <option value="manual">My own reverse proxy (enter its address)</option>
+            <option value="none">None: home network only</option>
+          </select>
+        </label>
+        <div id="rmCfToken" hidden>
+          <label>Cloudflare tunnel token <input id="rmToken" type="password" autocomplete="off" placeholder="(not set)"></label>
+          <label class="chk"><input id="rmClearToken" type="checkbox"><span>Remove the saved token</span></label>
+        </div>
+        <label id="rmPubUrl" hidden>Public address (https://…) <input id="rmUrl" inputmode="url" placeholder="https://tv.example.com"></label>
+        <label id="rmTsMode" hidden>Tailscale mode
+          <select id="rmTs"><option value="funnel">Funnel: reachable from the internet (works in the web app on any device)</option><option value="serve">Serve: only devices signed in to your tailnet</option></select>
+        </label>
+        <label>Server name (shown in the web app) <input id="rmName" maxlength="80"></label>
+        <label>LuxxeTV web app address <input id="rmSite" inputmode="url" placeholder="https://your-project.web.app"></label>
+        <div class="row wrap"><button class="solid">save connection</button><button type="button" id="rmRestart">restart tunnel</button></div>
+        <p id="rmMsg" class="muted"></p>
+      </form>
+    </div>
+    <div id="updatePanel" class="panel" hidden>
+      <h2>updates</h2>
+      <p id="upStatus" class="muted"></p>
+      <label class="chk"><input id="upAuto" type="checkbox"><span>Install updates automatically when nothing is recording or playing</span></label>
+      <div class="row wrap"><button type="button" id="upCheck">check now</button><button type="button" id="upInstall" class="solid" hidden>install now</button><a id="upDownload" class="btn" hidden>download installer</a></div>
+    </div>
     <div id="urls" class="panel"></div>
     <div id="about" class="panel"></div>
   </section>
@@ -316,6 +368,54 @@
 </div>
 <div id="toast" hidden role="status"></div>
 
+<!-- ============ FOLDER PICKER (browses folders on the server) ============ -->
+<div id="picker" hidden role="dialog" aria-modal="true" aria-labelledby="pkTitle">
+  <div class="pk-in">
+    <div class="sh-top"><h2 id="pkTitle">choose a folder on the server</h2><button type="button" id="pkClose" aria-label="Close">✕</button></div>
+    <div class="row"><input id="pkPath" aria-label="Folder path"><button type="button" id="pkGo">go</button></div>
+    <div id="pkList" class="pk-list"></div>
+    <p id="pkErr" class="err"></p>
+    <div class="row wrap"><button type="button" id="pkUp">‹ up</button><button type="button" id="pkUse" class="solid">use this folder</button></div>
+  </div>
+</div>
+
+<!-- ============ CLOUD SIGN-IN (web app on Firebase Hosting) ============ -->
+<div id="cloud" hidden>
+  <div class="cl-in">
+    <h1 class="brand">Luxxe<span>TV</span></h1>
+    <section id="clLoading"><p class="muted">Loading…</p></section>
+    <section id="clSignin" hidden>
+      <h2 class="display">sign in</h2>
+      <p class="muted">Sign in to reach your LuxxeTV server from anywhere.</p>
+      <button type="button" id="clGoogle" class="solid">continue with Google</button>
+      <form id="clEmailForm">
+        <input id="clEmail" type="email" placeholder="email" autocomplete="email" aria-label="Email">
+        <input id="clPw" type="password" placeholder="password" autocomplete="current-password" aria-label="Password">
+        <div class="row wrap"><button id="clSignIn">sign in</button><button id="clCreate">create account</button><button type="button" id="clReset">forgot password</button></div>
+      </form>
+    </section>
+    <section id="clServers" hidden>
+      <h2 class="display">servers</h2>
+      <p class="muted">Signed in as <span id="clWho"></span></p>
+      <div id="clList"></div>
+      <div class="row wrap"><button type="button" id="clAddServer" class="solid">pair a server</button><button type="button" class="clSignOut">sign out</button></div>
+    </section>
+    <section id="clPair" hidden>
+      <h2 class="display">pair</h2>
+      <ol class="steps">
+        <li>Install LuxxeTV Server on the PC that records: <span id="clDownload"></span></li>
+        <li>On that PC open LuxxeTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>make pairing code</i>.</li>
+        <li>Enter the code here.</li>
+      </ol>
+      <form id="clPairForm">
+        <input id="clCode" placeholder="XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" aria-label="Pairing code">
+        <div class="row wrap"><button class="solid">pair</button><button type="button" id="clBack" hidden>my servers</button><button type="button" class="clSignOut">sign out</button></div>
+      </form>
+    </section>
+    <p id="clMsg" class="err" role="status"></p>
+  </div>
+</div>
+
 <div id="login" hidden>
   <form id="loginForm">
     <h2 class="display">sign in</h2>
@@ -326,6 +426,9 @@
 </div>
 
 <script src="/vendor/hls.min.js"></script>
+<script src="mode.js"></script>
+<script src="cloud-core.js"></script>
+<script src="remote.js"></script>
 <script src="app.js"></script>
 <script src="vod.js"></script>
 <script src="releases.js"></script>

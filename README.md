@@ -1,8 +1,61 @@
 # LuxxeTV
 
-Windows DVR for Xtream Codes (or M3U) playlists, with a built-in **web player** you can open on a Tesla, phone or any browser.
+Your own DVR for Xtream Codes (or M3U) IPTV, in two parts:
 
-Architecture follows the same idea as Fredolx's [open-tv](https://github.com/Fredolx/open-tv): a desktop shell around a web UI, with ffmpeg doing the stream work. Here the shell is Electron and the backend is Node.
+| Part | What it does | Where it runs |
+|---|---|---|
+| **LuxxeTV Server** | Records, downloads, converts and serves the media (ffmpeg); keeps a secure tunnel open so you can reach it from anywhere; **updates itself** from the installer published on the website | A Windows PC (installer, tray app) or any Linux/macOS box (`npm run serve`) |
+| **LuxxeTV web app** | The whole UI: guide, live TV, recordings, movies & shows, downloads, settings, remote access, updates. Controls the server from any browser, phone or Tesla | **Firebase Hosting** (with Firebase Auth + a Firestore directory), next to the server installer and its update feed |
+
+```
+ phone / Tesla / laptop                     Firebase (Google Cloud)
+ ┌──────────────────────┐   sign in,        ┌──────────────────────────────────────┐
+ │ LuxxeTV web app      │── find server ───▶│ Hosting: web app, /downloads/server/ │
+ │ (https://<project>   │                   │ Auth: Google / email                 │
+ │  .web.app)           │                   │ Firestore: server directory (address,│
+ └──────────┬───────────┘                   │  version, members), pairing codes    │
+            │ API + video, Bearer session   └───────────────▲──────────────────────┘
+            ▼  (straight to your PC)                        │ heartbeat, update feed
+ ┌──────────────────────────────────────────┐               │
+ │ tunnel: Cloudflare quick (default) /     │               │
+ │ Cloudflare named / Tailscale Funnel /    │               │
+ │ your own reverse proxy                   │               │
+ └──────────┬───────────────────────────────┘               │
+            ▼                                               │
+ ┌──────────────────────────────────────────────────────────┴┐
+ │ LuxxeTV Server (your PC): record · live HLS · VOD · files │
+ └───────────────────────────────────────────────────────────┘
+```
+
+Video never goes through Google: the web app talks to your server directly through the tunnel. Firebase only holds a small directory (your server's current tunnel address, version, which accounts are paired) so the web app can find it.
+
+## Quick start
+1. **Install the server.** Open the web app, sign in, and download *LuxxeTV Server for Windows* on the pairing screen (or run `npm run serve` on Linux/macOS with Node 18+ and ffmpeg).
+2. **Set it up on the PC.** The server opens its own window the first time (later: tray icon → *Open on this PC*). Add your playlist under Settings and pick the save folders.
+3. **Pair.** On the PC: Settings → *remote access* → *make pairing code*. In the web app: sign in → enter the code. Done: the server shows up in the web app on every device you sign in on.
+
+Pairing codes are single-use, expire after 15 minutes, and can grant **admin** (full control) or **viewer** (watch and record; no settings, provider links, folder browsing or updates). Admins can remove accounts at any time; their access stops immediately.
+
+## Remote access (tunnels)
+A page served over https (the web app) can only call an https address, so the server opens a tunnel. Choose under Settings → remote access → connection:
+
+| Tunnel | Setup | Address |
+|---|---|---|
+| **Cloudflare quick tunnel** (default) | none: `cloudflared` is downloaded automatically | random `*.trycloudflare.com`, changes on restart; the web app always finds the current one |
+| Cloudflare named tunnel | create a tunnel in the Cloudflare dashboard, route a hostname to `http://localhost:8484`, paste the token and the hostname | your own, stable |
+| Tailscale Funnel | install Tailscale, sign in, allow Funnel for the PC | `https://<pc>.<tailnet>.ts.net`, stable |
+| Tailscale Serve | as above; only devices on your tailnet can connect (the Tesla browser can't) | same |
+| Your own reverse proxy | enter its `https://` address | yours |
+| None | home network only | |
+
+The server checks every minute that its public address still reaches it and restarts the tunnel if not.
+
+**Security model.** Through a tunnel, nothing works without a session from a paired account (or the web password, if you set one). Sessions are opened through Firestore *grants* that only your account can write and only that server can read, so your Firebase sign-in token is never sent to a server and a rogue server can't reuse it against yours. Provider credentials stay on the server. Details: `server/remote.js`, `firebase/firestore.rules`.
+
+## Updates
+- The **Windows server** checks `<website>/downloads/server/latest.yml` every 4 hours, downloads a newer installer in the background and installs it silently **when nothing is recording, about to record (15 min), playing, or shrinking a file**. It restarts on its own. Admins see the status under Settings → updates and can *install now* or turn automatic installs off.
+- A **headless server** (`npm run serve`) reports new versions in the same place with a download link.
+- The installer on the website is the one CI built for that environment, so Development servers follow the Development site and Production servers follow Production.
 
 ## Features
 - Xtream Codes (server/user/pass) or M3U URL; category filter, search, EPG now/next
@@ -36,36 +89,37 @@ Architecture follows the same idea as Fredolx's [open-tv](https://github.com/Fre
   - Search any movie to add it
 - **Auto-download watchlist**: tap *＋ Download when available* and LuxxeTV checks your Xtream provider's movie library every few hours (configurable) and downloads the movie as soon as it appears, to `<Download folder>\Movies` by default (so they also appear in the Downloads tab). CAM/telesync copies are skipped; a 1080p copy is preferred over 4K; interrupted downloads resume. Downloaded MP4s play in the web player. Needs an Xtream Codes playlist (M3U playlists don't expose a movie library).
 - Web player: live TV is restreamed as H.264/AAC HLS (Tesla-compatible); recordings play with seeking
-- Provider credentials stay on the PC; the web UI only sees them when you copy a channel's provider link
-- Closing the window hides to tray so scheduled recordings keep running
+- Provider credentials stay on the PC; the web UI only sees them when an admin copies a channel's provider link
+- Closing the window hides to tray so recordings and remote access keep running; the server starts with Windows
 
-## Run
+## Develop
 Needs Node 18+ and ffmpeg (auto-detected from PATH or `C:\ffmpeg\bin`; or set the path in Settings).
 
 ```bash
 npm install
-npm start          # desktop app
-npm run serve      # headless server only
-npm test           # end-to-end test against a mock provider
-npm run dist       # build Windows installer + portable exe (dist/)
+npm start             # Windows server app (Electron tray) in development
+npm run serve         # headless server (LUXXETV_DATA, PORT, LUXXETV_WEBSITE)
+npm test              # end-to-end: recording/playback + remote access (mock Xtream, TMDB, Firebase)
+npm run test:ui       # builds the web app and drives it in Chromium (needs Playwright)
+npm run build:web     # web app for Firebase Hosting -> dist-web/
+npm run dist          # Windows installer + update feed -> dist/ (set LUXXETV_WEBSITE first)
+cd firebase && npm ci && npm run test:rules   # Firestore security rules on the emulator (needs Java)
 ```
-Open **Settings**, enter your playlist, pick a save folder, press *Test & reload channel list*.
 
-## Tesla / phone
-- **Home Wi-Fi:** browse to `http://<PC-IP>:8484/` (allow Node/LuxxeTV through Windows Firewall when prompted; give the PC a fixed IP/DHCP reservation).
-- **Away from home:** the Tesla browser can't run a VPN, so expose the port with a tunnel, e.g. Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:8484`) – **set a web password in Settings first**. Without a password the server only accepts private-network, non-proxied requests.
-- Tesla only plays video while parked. Pick a lower *Live stream quality* (480p/720p) on cellular.
+Deployment (Firebase projects, GitHub Actions, Development → Production promotion): **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+
+## On your home network
+The server still serves the same UI itself at `http://<PC-IP>:8484/` (no sign-in needed on the LAN unless you set a web password), and the Windows app opens it in its own window.
 
 ### Install it as an app
-The web player is a PWA: it gets its own icon, opens full screen, and shows a *Can't reach your LuxxeTV PC* page when the PC is off.
-- **Android / desktop Chrome or Edge:** open it, then **Settings → install app** (or the browser menu → *Install app*).
-- **iPhone / iPad:** open it in Safari, tap **Share → Add to Home Screen**. Sign in once inside the installed app.
-- Browsers only allow a full install over **https** (or `localhost`). A plain `http://<PC-IP>:8484/` address gives a home-screen shortcut instead; for the real app use the https address of your tunnel (see above; set a web password first). A quick `trycloudflare.com` address changes every run, so give the tunnel a fixed hostname before installing.
+The web app is a PWA: on the Firebase address (https) use **Settings → install app**, or the browser menu → *Install app*; on iPhone/iPad, Safari → **Share → Add to Home Screen**.
+
+- Tesla only plays video while parked. Pick a lower *Live stream quality* (480p/720p) on cellular.
 
 ## Version
-The app version, git commit, environment and build date are shown in **Settings → About**. `npm run dist` stamps the commit and build date into the installer.
+The server's version, git commit, environment (Development / Production) and build date are shown in **Settings → About**; the web app's own build is in `/version.json`. `npm run dist` stamps the commit, build date, environment and website into the installer.
 
 ## Notes
-- Config/schedules live in `%APPDATA%\luxxetv`. Live HLS temp files are in the system temp folder and deleted 30 s after you stop watching.
+- Config/schedules live in `%APPDATA%\luxxetv` (`remote.json` holds the server's cloud identity and paired accounts). Live HLS temp files are in the system temp folder and deleted 30 s after you stop watching.
 - Your provider may limit simultaneous connections: recording + watching = 2 connections.
 - Only record content you have the right to record.
