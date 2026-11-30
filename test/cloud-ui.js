@@ -130,7 +130,8 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.waitForFunction(() => document.querySelectorAll('#pkList button').length > 0);
   await page.fill('#pkPath', path.join(tmp, 'media')); await page.click('#pkGo');
   await page.waitForFunction(() => [...document.querySelectorAll('#pkList button')].some((b) => /Movies/.test(b.textContent)));
-  await page.click('#pkList button');
+  await page.click('#pkList button:has-text("Movies")');
+  await page.waitForFunction(() => /Movies$/.test(document.querySelector('#pkPath').value) && !document.querySelector('#pkUse').disabled);
   await page.click('#pkUse');
   ok((await page.inputValue('#sDlDir')) === path.join(tmp, 'media', 'Movies'), 'folder picker browses the server and fills the field');
 
