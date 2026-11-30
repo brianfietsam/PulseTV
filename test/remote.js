@@ -11,6 +11,9 @@ const { findFfmpeg } = require('../server/ffmpeg');
 const { parseQuickUrl, cleanUrl } = require('../server/tunnel');
 const { parseLatestYml, cmpVersion } = require('../server/updater');
 const LuxxeCloud = require('../public/cloud-core.js');
+// The running version comes from package.json; "newer" is always one patch above it.
+const VERSION = require('../package.json').version;
+const NEXT = VERSION.replace(/(\d+)$/, (n) => String(+n + 1));
 
 const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1; } else console.log('ok  -', m); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,7 +60,7 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   // ---- registration in the directory ----
   const sid = await until(() => app.remote.serverId());
   const doc = await until(() => fb.data(`servers/${sid}`));
-  ok(!!doc && doc.url === pub && doc.version === '2.0.0' && doc.online === true && doc.name === 'Living room PC', 'server registers its address and version in the cloud directory');
+  ok(!!doc && doc.url === pub && doc.version === VERSION && doc.online === true && doc.name === 'Living room PC', 'server registers its address and version in the cloud directory');
   ok(JSON.parse(fs.readFileSync(path.join(dataDir, 'remote.json'), 'utf8')).identity.uid === sid, 'server identity saved for the next start');
   ok(!JSON.stringify(fb.data(`servers/${sid}`)).includes('mock-key') && !JSON.stringify(doc).includes('"p"'), 'directory entry holds no secrets');
 
@@ -99,7 +102,7 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   ok(chans.status === 200 && (await chans.json()).total === 1, 'remote admin reads the channel list');
   ok((await remote('/api/channels', A.slice(0, -2) + 'xx')).status === 403, 'tampered session token refused');
   const list = await alice.listServers();
-  ok(list.length === 1 && list[0].online && list[0].member && list[0].name === 'Living room PC' && list[0].version === '2.0.0', 'web app lists the server as online');
+  ok(list.length === 1 && list[0].online && list[0].member && list[0].name === 'Living room PC' && list[0].version === VERSION, 'web app lists the server as online');
 
   // ---- a fresh session later (new device / expired token) ----
   const s2 = await alice.session(list[0]);
@@ -169,9 +172,9 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   fb.state.latestYml = '';
   let up = await (await remote('/api/update/check', A, { method: 'POST' })).json();
   ok(up.state === 'error' && /not been published|No server installer/.test(up.error), 'missing update feed reported');
-  fb.state.latestYml = 'version: 2.0.1\npath: LuxxeTV-Server-Setup-2.0.1.exe\nsha512: x\n';
+  fb.state.latestYml = `version: ${NEXT}\npath: LuxxeTV-Server-Setup-${NEXT}.exe\nsha512: x\n`;
   up = await (await remote('/api/update/check', A, { method: 'POST' })).json();
-  ok(up.available && up.latest === '2.0.1' && up.mode === 'manual' && up.download === `${fb.base}/downloads/server/LuxxeTV-Server-Setup-2.0.1.exe`, 'newer installer on the website detected (headless server: download link)');
+  ok(up.available && up.latest === NEXT && up.mode === 'manual' && up.download === `${fb.base}/downloads/server/LuxxeTV-Server-Setup-${NEXT}.exe`, 'newer installer on the website detected (headless server: download link)');
   fb.state.latestYml = 'version: 1.9.0\npath: old.exe\n';
   up = await (await remote('/api/update/check', A, { method: 'POST' })).json();
   ok(!up.available && up.state === 'current', 'older installer on the website is ignored');

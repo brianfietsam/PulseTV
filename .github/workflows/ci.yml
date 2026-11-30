@@ -109,3 +109,30 @@ jobs:
           grep -q "^version: $v" dist/latest.yml
           grep -q "path: LuxxeTV-Server-Setup-$v.exe" dist/latest.yml
           echo "Installer LuxxeTV-Server-Setup-$v.exe and latest.yml OK"
+      - name: Install silently, start the app, check the server answers
+        shell: pwsh
+        run: |
+          $v = node -p "require('./package.json').version"
+          $setup = "dist\LuxxeTV-Server-Setup-$v.exe"
+          $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
+          "installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "installer failed with exit code $($p.ExitCode)" }
+          $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'LuxxeTV Server.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 2 | Select-Object FullName; throw 'installed app not found' }
+          "installed at $($exe.FullName)"
+          $app = Start-Process -FilePath $exe.FullName -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-RestMethod -Uri 'http://127.0.0.1:8484/api/remote/ping' -TimeoutSec 3; if ($r.ok) { $ok = $true; break } } catch { }
+            if ($app.HasExited) { "app exited with code $($app.ExitCode)"; break }
+          }
+          $log = "$env:APPDATA\luxxetv\logs\main.log"
+          if (Test-Path $log) { '--- main.log ---'; Get-Content $log }
+          else { 'no main.log written' }
+          if (-not $ok) { throw 'the installed app did not start its server' }
+          $about = Invoke-RestMethod -Uri 'http://127.0.0.1:8484/api/system'
+          "running version $($about.version) commit $($about.commit) environment $($about.environment)"
+          if ($about.version -ne $v) { throw "installed app reports $($about.version), expected $v" }
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -Name 'LuxxeTV Server' -ErrorAction SilentlyContinue | Stop-Process -Force
