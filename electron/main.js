@@ -6,13 +6,43 @@ const path = require('path');
 
 // Keep the data folder of earlier versions (%APPDATA%\luxxetv) whatever the product is called.
 app.setPath('userData', path.join(app.getPath('appData'), 'luxxetv'));
-const { start } = require('../server');
+
+// Startup log: %APPDATA%\luxxetv\logs\main.log. A tray app has no console, so without this a
+// failed start is invisible.
+const fs = require('fs');
+const LOG_DIR = path.join(app.getPath('userData'), 'logs');
+const LOG = path.join(LOG_DIR, 'main.log');
+try {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
+  if (fs.existsSync(LOG) && fs.statSync(LOG).size > 5e6) fs.renameSync(LOG, LOG + '.1');
+} catch { /* logging is best effort */ }
+const write = (level, args) => {
+  const line = `${new Date().toISOString()} ${level} ${args.map((a) => (a instanceof Error ? a.stack : typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`;
+  try { fs.appendFileSync(LOG, line); } catch { /* disk full / no access */ }
+};
+for (const [k, level] of [['log', 'INFO'], ['warn', 'WARN'], ['error', 'ERROR']]) {
+  const orig = console[k].bind(console);
+  console[k] = (...a) => { write(level, a); orig(...a); };
+}
+const fatal = (title, e) => {
+  console.error(title, e);
+  try { dialog.showErrorBox(title, `${e && e.stack ? e.stack : e}\n\nDetails are in ${LOG}`); } catch { /* before ready */ }
+};
+process.on('uncaughtException', (e) => fatal('LuxxeTV Server error', e));
+process.on('unhandledRejection', (e) => console.error('unhandled rejection', e));
+console.log(`starting LuxxeTV Server ${app.getVersion()} (${process.platform}-${process.arch}, electron ${process.versions.electron}) from ${process.execPath} args=${JSON.stringify(process.argv.slice(1))}`);
+
+let start;
+try { ({ start } = require('../server')); }
+catch (e) { app.whenReady().then(() => { fatal('LuxxeTV Server could not load', e); app.exit(1); }); }
 
 let win, tray, srv, quitting = false, autoUpdater = null;
 const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png'));
 const log = (...a) => console.log('[app]', ...a);
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// One copy at a time. If another copy already runs (it may be sitting in the tray), it is shown instead.
+const primary = app.requestSingleInstanceLock();
+if (!primary) { console.log('another copy is already running: asking it to show its window'); app.quit(); }
 app.on('second-instance', () => showWindow());
 
 function showWindow(hash = '') {
@@ -90,6 +120,7 @@ function refreshTray() {
 }
 
 app.whenReady().then(async () => {
+  if (!primary || !start) return;
   ipcMain.handle('pick-folder', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose folder' });
     return r.canceled ? null : r.filePaths[0];
@@ -97,9 +128,14 @@ app.whenReady().then(async () => {
   try {
     srv = await start({ dataDir: app.getPath('userData'), shell: updaterShell() });
   } catch (e) {
-    dialog.showErrorBox('LuxxeTV Server could not start', `${e.message}\n\nIs another copy running or is the port in use? Change the port in config.json.`);
+    console.error('server failed to start', e);
+    const inUse = e.code === 'EADDRINUSE';
+    dialog.showErrorBox('LuxxeTV Server could not start', inUse
+      ? `Port ${e.port || 8484} is already in use. An older LuxxeTV may still be running: quit it from its tray icon (or Task Manager), then start LuxxeTV Server again.\n\nDetails are in ${LOG}`
+      : `${e.message}\n\nDetails are in ${LOG}`);
     return app.exit(1);
   }
+  console.log(`server listening on http://127.0.0.1:${srv.port}/`);
   // A server should come back after a reboot: turn auto-start on the first time it runs.
   if (app.isPackaged && !srv.cfg.get().autoStartSet) {
     app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
