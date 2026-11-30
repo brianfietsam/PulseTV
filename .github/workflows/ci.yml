@@ -115,10 +115,10 @@ jobs:
           $v = node -p "require('./package.json').version"
           $setup = "dist\LuxxeTV-Server-Setup-$v.exe"
           "runner image: $env:ImageOS $env:ImageVersion"
-          # Three installs in a row: a fresh install, then two over it (what an auto-update does).
+          # Five installs in a row: a fresh install, then four over it (what an auto-update does).
           # Every one must succeed; on a crash, print Windows' own record of what crashed.
           $since = Get-Date
-          for ($n = 1; $n -le 3; $n++) {
+          for ($n = 1; $n -le 5; $n++) {
             $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
             "install #$n exit code: $($p.ExitCode) (0x{0:X8})" -f $p.ExitCode
             if ($p.ExitCode -ne 0) {
