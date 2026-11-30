@@ -1,6 +1,6 @@
 {
   "name": "luxxetv",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "LuxxeTV Server - records and serves your IPTV, controlled from the LuxxeTV web app",
   "main": "electron/main.js",
   "scripts": {

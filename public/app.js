@@ -593,15 +593,19 @@ const typeUi = () => { $('#xtreamF').hidden = $('#sType').value !== 'xtream'; $(
 $('#sType').onchange = typeUi;
 /* ---------- folder picker: the native dialog on the PC, otherwise browse the server's folders ---------- */
 let pkResolve = null, pkCur = '';
+let pkSeq = 0;
 async function pkLoad(p) {
   $('#pkErr').textContent = '';
+  const seq = ++pkSeq;
+  $('#pkUse').disabled = $('#pkUp').disabled = true;   // no "use this folder" until the folder you opened has loaded
   try {
     const r = await api('/api/fs?path=' + encodeURIComponent(p || ''));
+    if (seq !== pkSeq) return;   // a newer click won
     pkCur = r.path; $('#pkPath').value = r.path; $('#pkUp').disabled = !r.path; $('#pkUse').disabled = !r.path;
     $('#pkUp').onclick = () => pkLoad(r.parent || '');
     $('#pkList').replaceChildren(...(r.dirs.length ? r.dirs.map((d) => el('button', { type: 'button', textContent: (r.roots ? '' : '📁 ') + d.name, onclick: () => pkLoad(d.path) }))
       : [el('p', { className: 'muted', textContent: 'No sub-folders here.' })]));
-  } catch (e) { $('#pkErr').textContent = e.message; }
+  } catch (e) { if (seq === pkSeq) { $('#pkErr').textContent = e.message; $('#pkUse').disabled = !pkCur; $('#pkUp').disabled = false; } }
 }
 function pickServerFolder(start) {
   $('#picker').hidden = false;

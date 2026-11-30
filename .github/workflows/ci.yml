@@ -114,9 +114,22 @@ jobs:
         run: |
           $v = node -p "require('./package.json').version"
           $setup = "dist\LuxxeTV-Server-Setup-$v.exe"
-          $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
-          "installer exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { throw "installer failed with exit code $($p.ExitCode)" }
+          "runner image: $env:ImageOS $env:ImageVersion"
+          # Three installs in a row: a fresh install, then two over it (what an auto-update does).
+          # Every one must succeed; on a crash, print Windows' own record of what crashed.
+          $since = Get-Date
+          for ($n = 1; $n -le 3; $n++) {
+            $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait
+            "install #$n exit code: $($p.ExitCode) (0x{0:X8})" -f $p.ExitCode
+            if ($p.ExitCode -ne 0) {
+              '--- Windows Application log (crash records) ---'
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProviderName -in 'Application Error', 'Windows Error Reporting', '.NET Runtime' } |
+                ForEach-Object { "[$($_.TimeCreated)] $($_.ProviderName) $($_.Id)"; $_.Message; '' }
+              Get-ChildItem "$env:LOCALAPPDATA\CrashDumps" -ErrorAction SilentlyContinue | Select-Object Name, Length
+              throw "install #$n failed with exit code $($p.ExitCode)"
+            }
+          }
           $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'LuxxeTV Server.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 2 | Select-Object FullName; throw 'installed app not found' }
           "installed at $($exe.FullName)"
