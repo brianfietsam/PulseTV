@@ -29,7 +29,8 @@ async function prepareNsis() {
   const cache = path.join(ROOT, '.cache', `nsis@${TOOLSET}`);
   const dir = path.join(cache, 'nsis-bundle', 'windows');
   const compiler = path.join(dir, 'Bin', 'makensis.exe');
-  if (fs.existsSync(compiler)) return dir;
+  const elevate = path.join(dir, 'elevate.exe');
+  if (fs.existsSync(compiler) && fs.existsSync(elevate)) return dir;
   const want = pinnedChecksum();
   const url = `https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis@${TOOLSET}/${FILE}`;
   console.log(`downloading NSIS bundle ${url}`);
@@ -45,6 +46,10 @@ async function prepareNsis() {
   const t = spawnSync('tar', ['-xzf', archive, '-C', cache], { stdio: 'inherit' });   // tar ships with Windows 10+
   if (t.status !== 0) throw new Error('could not extract the NSIS bundle (tar failed)');
   if (!fs.existsSync(compiler)) throw new Error(`makensis.exe missing from the NSIS bundle at ${compiler}`);
+  // electron-builder looks for its UAC helper next to the override; the bundle keeps it one level up.
+  const bundled = path.join(cache, 'nsis-bundle', 'elevate.exe');
+  if (!fs.existsSync(bundled)) throw new Error(`elevate.exe missing from the NSIS bundle at ${bundled}`);
+  fs.copyFileSync(bundled, elevate);
   return dir;
 }
 
