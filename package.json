@@ -10,7 +10,7 @@
     "test": "node test/e2e.js && node test/remote.js",
     "build:web": "node scripts/build-web.js",
     "predist": "node scripts/build-info.js",
-    "dist": "electron-builder --win --publish never",
+    "dist": "node scripts/dist.js --win --publish never",
     "test:ui": "node scripts/build-web.js && node test/cloud-ui.js"
   },
   "dependencies": {
