@@ -287,7 +287,7 @@ async function start({ dataDir, port, shell }) {
   // ---- movies & TV shows (Xtream VOD) ----
   const kindOf = (req) => (req.query.kind === 'series' ? 'series' : 'movies');
   app.get('/api/vod/categories', wrap(async (req, res) => res.json(await vod.categories(kindOf(req), !!req.query.all))));
-  app.put('/api/vod/categories/hidden', (req, res) => res.json({ hidden: vod.setHidden(req.body.kind === 'series' ? 'series' : 'movies', req.body.hidden) }));
+  app.put('/api/vod/categories/hidden', admin, (req, res) => res.json({ hidden: vod.setHidden(req.body.kind === 'series' ? 'series' : 'movies', req.body.hidden) }));
   app.get('/api/vod/discover', wrap(async (req, res) => {
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
     res.json(await discover.list({ filter: req.query.filter, sort: req.query.sort }));

@@ -16,6 +16,7 @@ async function openLib(v) {
   try { await loadLibCats(v); } catch (e) { $(`#${v}Note`).textContent = e.message; L.init = false; return; }
   const reload = () => { prefs.set('sort.' + v, $(`#${v}Sort`).value); loadLib(v, true); };
   $(`#${v}Cat`).onchange = reload; $(`#${v}Sort`).onchange = reload;
+  $(`#${v}Cats`).hidden = Remote.role !== 'admin';   // hiding categories changes them for everyone
   $(`#${v}Cats`).onclick = () => toggleCatPanel(v);
   let t; $(`#${v}Q`).oninput = () => { clearTimeout(t); t = setTimeout(reload, 300); };
   $(`#${v}More`).onclick = () => loadLib(v, false);
