@@ -27,6 +27,7 @@ const DEFAULTS = {
   comskipPath: '',
   port: 8484,
   listenAll: true,
+  webUsername: '',           // optional; when set, sign-in asks for it too
   webPassword: '',
   padBeforeMin: 1,
   padAfterMin: 2,

@@ -256,8 +256,9 @@
       <label>Live stream quality
         <select id="sLiveQ"><option>480p</option><option>720p</option><option>1080p</option><option value="copy">Passthrough video (needs H.264 source)</option></select>
       </label>
+      <label>Web username, optional <input id="sWebUser" autocomplete="off" placeholder="none (password only)"></label>
       <label>Web password <input id="sWebPw" type="password" autocomplete="new-password" placeholder="(unchanged)"></label>
-      <label class="chk"><input id="sClearPw" type="checkbox"><span>Remove password (LAN-only access)</span></label>
+      <label class="chk"><input id="sClearPw" type="checkbox"><span>Remove username and password (LAN-only access)</span></label>
       <div class="two">
         <label>Port <input id="sPort" type="number"></label>
         <label class="chk"><input id="sListen" type="checkbox"><span>Allow other devices on my network</span></label>
@@ -420,6 +421,7 @@
 <div id="login" hidden>
   <form id="loginForm">
     <h2 class="display">sign in</h2>
+    <input id="loginUser" placeholder="username" autocomplete="username" aria-label="Username" hidden>
     <input id="loginPw" type="password" placeholder="password" autocomplete="current-password" aria-label="Password">
     <button class="solid">enter</button>
     <p id="loginErr" class="err"></p>

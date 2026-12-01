@@ -394,9 +394,18 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   const bad = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"x"}' });
   ok(bad.status === 401, 'wrong password rejected');
   const good = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"secret"}' });
-  const cookie = good.headers.get('set-cookie').split(';')[0];
+  let cookie = good.headers.get('set-cookie').split(';')[0];
   ok((await fetch(`${base}/api/channels`, { headers: { cookie } })).status === 200, 'login grants access');
   ok((await fetch(`${base}/api/watchlist`)).status === 401 && (await fetch(`${base}/dl/movie/503`)).status === 401, 'movies API and downloads require login');
+  // optional web username
+  await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ webUsername: 'Brian' }) });
+  ok((await fetch(`${base}/api/channels`, { headers: { cookie } })).status === 401, 'changing the username signs old sessions out');
+  ok((await (await fetch(`${base}/api/auth`)).json()).usernameSet === true, 'login page knows a username is needed');
+  const login = (body) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  ok((await login({ password: 'secret' })).status === 401 && (await login({ username: 'bob', password: 'secret' })).status === 401, 'wrong or missing username rejected');
+  const good2 = await login({ username: 'brian', password: 'secret' });
+  ok(good2.status === 200, 'username + password signs in (username not case-sensitive)');
+  cookie = good2.headers.get('set-cookie').split(';')[0];
   const j2 = async (u) => (await fetch(base + u, { headers: { cookie } })).json();
 
   // ---- copy a channel's direct provider link (signed-in users only) ----

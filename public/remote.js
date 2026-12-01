@@ -24,7 +24,7 @@ const Remote = (() => {
   async function readyLocal() {
     const a = await fetch('/api/auth').then((r) => r.json()).catch(() => ({ ok: false }));
     R.role = a.role || null;
-    if (!a.ok) { showLogin(); return false; }
+    if (!a.ok) { showLogin(a); return false; }
     return true;
   }
 
