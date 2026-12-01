@@ -24,8 +24,9 @@ const sxe = (e) => `S${e.season}E${e.num}`;
 function openShows() {
   document.querySelectorAll('#tvLists button').forEach((b) => b.classList.toggle('on', b.dataset.list === TV.tab));
   $('#tvLibrary').hidden = TV.tab !== 'library';
+  $('#tvDiscover').hidden = TV.tab !== 'discover';
   $('#tvMine').hidden = TV.tab !== 'mine';
-  if (TV.tab === 'library') openLib('shows'); else loadMine();
+  if (TV.tab === 'library') openLib('shows'); else if (TV.tab === 'discover') loadDiscover(); else loadMine();
   countShows();
 }
 $('#tvLists').onclick = (e) => {
@@ -35,7 +36,87 @@ $('#tvLists').onclick = (e) => {
   prefs.set('tvTab', TV.tab);
   openShows();
 };
-TV.tab = prefs.get('tvTab', 'library') === 'mine' ? 'mine' : 'library';
+TV.tab = ['mine', 'discover'].includes(prefs.get('tvTab', 'library')) ? prefs.get('tvTab') : 'library';
+
+/* ---------- discover: what is hot right now, among the shows your provider has ---------- */
+TV.dcFilter = prefs.get('dc.filter', 'all');
+TV.dcTok = 0;
+const DC_LABEL = { all: 'Trending, popular, airing and new shows', trending: 'Trending on TMDB this week', airing: 'Airing now: episodes this week',
+  recent: 'New episodes in the last 30 days', new: 'Series that premiered in the last 6 months', popular: 'Most popular shows right now' };
+const shortDay = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+function epWhen(ms) {
+  const today = Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+  const d = Math.round((ms - today) / 86400000);
+  if (d === 0) return 'today';
+  if (d === 1) return 'tomorrow';
+  if (d === -1) return 'yesterday';
+  if (d > 1 && d < 7) return new Date(ms).toLocaleDateString([], { weekday: 'short', timeZone: 'UTC' });
+  if (d < 0 && d > -30) return -d + ' days ago';
+  return shortDay(ms);
+}
+const epLine = (e) => (e ? `S${e.season}E${e.num} ${epWhen(e.date)}` : '');
+
+async function loadDiscover() {
+  const tok = ++TV.dcTok;
+  TV.dcStale = false;
+  document.querySelectorAll('#dcFilters button').forEach((b) => b.classList.toggle('on', b.dataset.f === TV.dcFilter));
+  $('#dcSort').value = prefs.get('dc.sort', 'popularity');
+  $('#dcNote').textContent = 'Checking what’s popular and on air, and matching it to your provider… (the first time takes a little while)';
+  let r;
+  try { r = await api(`/api/vod/discover?filter=${TV.dcFilter}&sort=${$('#dcSort').value}`); }
+  catch (e) { if (tok === TV.dcTok) { $('#dcNote').textContent = ''; $('#dcGrid').replaceChildren(el('p', { className: 'err', textContent: e.message })); } return; }
+  if (tok !== TV.dcTok) return;
+  if (r.needsKey) {
+    $('#dcNote').textContent = '';
+    $('#dcGrid').replaceChildren(el('div', { className: 'panel' }, el('b', { textContent: 'Connect TMDB to discover shows' }),
+      el('div', { className: 'muted', textContent: 'Discovery uses TMDB’s popularity and air dates. Create a free account at themoviedb.org, copy the API key and paste it under Settings → movies & tv shows.' }),
+      el('button', { type: 'button', textContent: 'Open Settings', onclick: () => setView('settings') })));
+    return;
+  }
+  document.querySelectorAll('#dcFilters button').forEach((b) => {
+    const n = r.counts[b.dataset.f];
+    b.textContent = b.textContent.replace(/ \(\d+\)$/, '') + (n != null ? ` (${n})` : '');
+  });
+  $('#dcNote').textContent = `${DC_LABEL[r.filter]} · ${r.items.length} on your provider · from ${r.checked} shows TMDB lists right now`;
+  $('#dcGrid').replaceChildren(...(r.items.length ? r.items.map(discoverCard)
+    : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'nothing here right now' }),
+      el('p', { textContent: 'None of these shows are on your provider (or they are in categories you hid).' }))]));
+}
+
+function discoverCard(s) {
+  const po = el('div', { className: 'po' }, el('span', { textContent: s.name }));
+  if (s.poster) po.append(el('img', { src: s.poster, loading: 'lazy', alt: '', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }));
+  if (s.trending) po.append(el('b', { className: 'rank', textContent: '#' + s.trending }));
+  const tags = [];
+  if (s.trending) tags.push(['🔥 trending', 'hot']);
+  if (s.airing) tags.push(['● airing', 'live']);
+  if (s.isNew) tags.push(['new series', 'new']);
+  else if (s.recent && !s.airing) tags.push(['new episodes', '']);
+  const sub = [s.year || '', s.rating ? '★ ' + s.rating.toFixed(1) : '', s.network].filter(Boolean).join(' · ');
+  const ep = s.nextEp ? 'next ' + epLine(s.nextEp) : s.lastEp ? 'latest ' + epLine(s.lastEp) : '';
+  return el('button', { type: 'button', className: 'card', title: `${s.name} · on your provider as “${s.provider.name}”`, onclick: () => openDiscovered(s) }, po,
+    el('div', { className: 'ct' }, el('b', { textContent: s.name }), sub ? el('span', { textContent: sub }) : null,
+      ep ? el('span', { className: 'ep', textContent: ep }) : null,
+      tags.length ? el('div', { className: 'tags' }, ...tags.map(([t, c]) => el('span', { className: 'tag ' + c, textContent: t }))) : null));
+}
+
+function openDiscovered(s) {
+  const status = s.status === 'Returning Series' ? 'returning' : s.status ? s.status.toLowerCase() : '';
+  openShowSheet({ id: s.provider.id, name: s.name, logo: s.poster || s.provider.logo, year: s.year, overview: s.overview, facts: [
+    ['Popularity', `${s.popularity}${s.trending ? ` · #${s.trending} trending this week` : ''}${s.popularRank ? ` · #${s.popularRank} most popular` : ''}`],
+    ['Status', [status, s.seasons ? s.seasons + (s.seasons === 1 ? ' season' : ' seasons') : '', s.network].filter(Boolean).join(' · ')],
+    ['Latest episode', s.lastEp ? `S${s.lastEp.season}E${s.lastEp.num}${s.lastEp.name ? ' · ' + s.lastEp.name : ''} · aired ${shortDay(s.lastEp.date)}` : ''],
+    ['Next episode', s.nextEp ? `S${s.nextEp.season}E${s.nextEp.num}${s.nextEp.name ? ' · ' + s.nextEp.name : ''} · ${shortDay(s.nextEp.date)}` : ''],
+    ['On your provider', `${s.provider.name} (${s.provider.cat})`],
+  ] }, [s.year || '', s.rating ? '★ ' + s.rating.toFixed(1) : '', s.genres]);
+}
+$('#dcFilters').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  TV.dcFilter = b.dataset.f; prefs.set('dc.filter', TV.dcFilter);
+  loadDiscover();
+};
+$('#dcSort').onchange = () => { prefs.set('dc.sort', $('#dcSort').value); loadDiscover(); };
 
 async function countShows() {
   try { const r = await api('/api/shows'); $('#tvCount').textContent = r.items.length ? `(${r.items.length})` : ''; TV.opts = r.options; } catch { /* signed out */ }
@@ -93,8 +174,8 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
   catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
   if (!current()) return;
   const flat = s.seasons.flatMap((se) => se.episodes.map((e) => ({ ...e, season: se.season })));
-  $('#shPlot').textContent = s.plot;
-  sheetFacts([['Genre', s.genres], ['Director', s.director], ['Cast', s.cast]]);
+  $('#shPlot').textContent = s.plot || it.overview || '';
+  sheetFacts([...(it.facts || []), ['Genre', s.genres], ['Director', s.director], ['Cast', s.cast]]);
   $('#shMeta').textContent = [...meta, `${s.seasons.length} seasons`, `${flat.length} episodes`].filter(Boolean).join(' · ');
 
   const refresh = async () => {

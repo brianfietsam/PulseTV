@@ -13,16 +13,58 @@ async function openLib(v) {
   if (L.init) return;
   L.init = true;
   $(`#${v}Sort`).value = prefs.get('sort.' + v, v === 'movies' ? 'boxoffice' : 'added');
-  try {
-    const cs = await api('/api/vod/categories?kind=' + L.kind);
-    $(`#${v}Cat`).replaceChildren(el('option', { value: '', textContent: 'all categories' }),
-      ...cs.sort((a, b) => a.name.localeCompare(b.name)).map((c) => el('option', { value: c.name, textContent: `${c.name} (${c.count})` })));
-  } catch (e) { $(`#${v}Note`).textContent = e.message; L.init = false; return; }
+  try { await loadLibCats(v); } catch (e) { $(`#${v}Note`).textContent = e.message; L.init = false; return; }
   const reload = () => { prefs.set('sort.' + v, $(`#${v}Sort`).value); loadLib(v, true); };
   $(`#${v}Cat`).onchange = reload; $(`#${v}Sort`).onchange = reload;
+  $(`#${v}Cats`).onclick = () => toggleCatPanel(v);
   let t; $(`#${v}Q`).oninput = () => { clearTimeout(t); t = setTimeout(reload, 300); };
   $(`#${v}More`).onclick = () => loadLib(v, false);
   loadLib(v, true);
+}
+
+// Category dropdown: every category the user has not hidden (all of them, flagged, for the show / hide panel).
+async function loadLibCats(v) {
+  const L = LIB[v];
+  L.cats = (await api(`/api/vod/categories?all=1&kind=${L.kind}`)).sort((a, b) => a.name.localeCompare(b.name));
+  const sel = $(`#${v}Cat`), keep = sel.value;
+  const shown = L.cats.filter((c) => !c.hidden), hidden = L.cats.length - shown.length;
+  sel.replaceChildren(el('option', { value: '', textContent: hidden ? `all categories (${hidden} hidden)` : 'all categories' }),
+    ...shown.map((c) => el('option', { value: c.name, textContent: `${c.name} (${c.count})` })));
+  sel.value = shown.some((c) => c.name === keep) ? keep : '';
+}
+
+// Show / hide categories on the movies or tv shows page. Hidden ones drop out of browsing, search and discovery;
+// picking one from the dropdown still works until it is hidden.
+function toggleCatPanel(v) {
+  const L = LIB[v], panel = $(`#${v}CatPanel`), btn = $(`#${v}Cats`);
+  if (!panel.hidden) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
+  const filter = el('input', { type: 'search', placeholder: 'filter categories', 'aria-label': 'Filter categories' });
+  const list = el('div', { className: 'catlist' }), summary = el('p', { className: 'muted' });
+  let saving = Promise.resolve();
+  const save = () => {
+    const hidden = L.cats.filter((c) => c.hidden).map((c) => c.name);
+    summary.textContent = `${L.cats.length - hidden.length} of ${L.cats.length} categories shown`;
+    saving = saving.then(() => api('/api/vod/categories/hidden', { method: 'PUT', body: { kind: L.kind, hidden } }))
+      .then(() => loadLibCats(v)).then(() => { loadLib(v, true); if (v === 'shows') TV.dcStale = true; })
+      .catch((e) => toast(e.message, true));
+  };
+  const render = () => {
+    const f = filter.value.toLowerCase();
+    list.replaceChildren(...L.cats.filter((c) => c.name.toLowerCase().includes(f)).map((c) => {
+      const cb = el('input', { type: 'checkbox', checked: !c.hidden, onchange: () => { c.hidden = !cb.checked; save(); } });
+      return el('label', {}, cb, el('span', { textContent: c.name }), el('small', { textContent: c.count }));
+    }));
+  };
+  const bulk = (hide) => el('button', { type: 'button', textContent: hide ? 'hide all' : 'show all', onclick: () => {
+    const f = filter.value.toLowerCase();
+    L.cats.forEach((c) => { if (c.name.toLowerCase().includes(f)) c.hidden = hide; });
+    render(); save();
+  } });
+  filter.oninput = render;
+  summary.textContent = `${L.cats.filter((c) => !c.hidden).length} of ${L.cats.length} categories shown · untick to hide`;
+  panel.replaceChildren(el('div', { className: 'row' }, filter, bulk(false), bulk(true)), summary, list);
+  render();
+  panel.hidden = false; btn.setAttribute('aria-expanded', 'true');
 }
 
 // reset: start over; keep: refresh what is already shown in place (used while box-office numbers arrive)

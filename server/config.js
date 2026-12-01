@@ -33,6 +33,8 @@ const DEFAULTS = {
   padAfterMin: 2,
   maxLiveSessions: 2,
   hiddenCategories: [],
+  hiddenMovieCategories: [], // VOD categories left out of the movies page
+  hiddenSeriesCategories: [],// ...and of the tv shows page and discovery
   favorites: [],
   epgUrl: '',                // optional XMLTV override; blank = auto
   tmdbRegion: 'US',          // country used for theatrical / streaming release dates

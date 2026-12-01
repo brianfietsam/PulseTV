@@ -61,6 +61,19 @@ function tmdb(u, req, res) {
     if (mv.digital) rd.push({ type: 4, release_date: new Date(mv.digital).toISOString(), certification: '' });
     return res.end(JSON.stringify({ id: mv.id, results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, release_date: '2001-01-01T00:00:00.000Z' }] }, { iso_3166_1: 'US', release_dates: rd }] }));
   }
+  // TV discovery: "Space Show" is on the provider (matched by title + year), "Other Show" is not.
+  const now = Date.now();
+  const tv = [{ id: 701, name: 'Space Show', original_name: 'Space Show', first_air_date: '2021-03-01', popularity: 300, vote_count: 50, vote_average: 8.2, poster_path: '/s.jpg', overview: 'Space, on TV.' },
+    { id: 702, name: 'Other Show', original_name: 'Other Show', first_air_date: ymd(now - 20 * DAY), popularity: 500, vote_count: 50, vote_average: 7 }];
+  const page = (results) => res.end(JSON.stringify({ page: 1, total_pages: 1, results }));
+  if (p === '/trending/tv/week' || p === '/tv/popular') return page(tv);
+  if (p === '/tv/on_the_air') return page([tv[0]]);
+  if (p === '/discover/tv') return page(u.searchParams.get('first_air_date.gte') ? [tv[1]] : [tv[0]]);
+  if (p === '/tv/701') {
+    return res.end(JSON.stringify({ ...tv[0], status: 'Returning Series', number_of_seasons: 2, networks: [{ name: 'Orbit TV' }], genres: [{ name: 'Sci-Fi' }],
+      last_episode_to_air: { season_number: 2, episode_number: 1, name: 'Return', air_date: ymd(now - 3 * DAY) },
+      next_episode_to_air: { season_number: 2, episode_number: 2, name: 'Drift', air_date: ymd(now + 4 * DAY) } }));
+  }
   m = /^\/movie\/(\d+)$/.exec(p);
   if (m) {
     const mv = all.find((x) => x.id === +m[1]);
