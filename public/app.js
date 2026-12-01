@@ -33,7 +33,7 @@ async function api(url, opts = {}, retried = false) {
   } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your LuxxeTV server' : e.message); }
   if (r.status === 401) {
     if (Remote.cloud) { if (!retried && await Remote.reauth()) return api(url, opts, true); throw new Error('Please sign in'); }
-    showLogin(); throw new Error('Please sign in');
+    fetch('/api/auth').then((x) => x.json()).then(showLogin, () => showLogin()); throw new Error('Please sign in');
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -50,10 +50,14 @@ function toast(msg, bad) {
 }
 
 /* ---------- login ---------- */
-function showLogin() { if (Remote.cloud) return; $('#login').hidden = false; $('#loginPw').focus(); }
+function showLogin(a) {
+  if (Remote.cloud) return;
+  $('#login').hidden = false;
+  if (a && a.usernameSet) { $('#loginUser').hidden = false; $('#loginUser').focus(); } else $('#loginPw').focus();
+}
 $('#loginForm').onsubmit = async (e) => {
   e.preventDefault();
-  try { await api('/api/login', { method: 'POST', body: { password: $('#loginPw').value } }); location.reload(); }
+  try { await api('/api/login', { method: 'POST', body: { username: $('#loginUser').value, password: $('#loginPw').value } }); location.reload(); }
   catch (err) { $('#loginErr').textContent = err.message; }
 };
 
@@ -647,6 +651,7 @@ async function loadSettings() {
   if (!$('#sShrink').value) { $('#sShrink').append(el('option', { value: c.shrinkGB, textContent: `Shrink to about ${c.shrinkGB} GB` })); $('#sShrink').value = String(c.shrinkGB); }
   $('#sDir').value = c.recordDir; $('#sRecQ').value = c.recordQuality; $('#sLiveQ').value = c.liveQuality;
   $('#sPadB').value = c.padBeforeMin; $('#sPadA').value = c.padAfterMin;
+  $('#sWebUser').value = c.webUsername || '';
   $('#sWebPw').placeholder = c.webPasswordSet ? '(saved, leave blank to keep)' : 'none (LAN only)';
   $('#sPort').value = c.port; $('#sListen').checked = c.listenAll; $('#sFf').value = c.ffmpegPath; $('#sComm').value = c.commSkip || 'off'; $('#sCs').value = c.comskipPath || ''; $('#sEpg').value = c.epgUrl || '';
   $('#sEnc').replaceChildren(...(sys.encoders.length ? sys.encoders : ['libx264']).map((e) => el('option', { value: e, textContent: e === 'libx264' ? 'libx264 (CPU, best compression)' : e + ' (GPU)' })));
@@ -800,7 +805,7 @@ async function saveSettings(quiet) {
     recordDir: $('#sDir').value.trim(), recordQuality: $('#sRecQ').value, liveQuality: $('#sLiveQ').value,
     padBeforeMin: +$('#sPadB').value || 0, padAfterMin: +$('#sPadA').value || 0,
     epgUrl: $('#sEpg').value.trim(), port: +$('#sPort').value, listenAll: $('#sListen').checked, ffmpegPath: $('#sFf').value.trim(), commSkip: $('#sComm').value, comskipPath: $('#sCs').value.trim(), encoder: $('#sEnc').value,
-    webPassword: $('#sWebPw').value, clearWebPassword: $('#sClearPw').checked,
+    webUsername: $('#sWebUser').value.trim(), webPassword: $('#sWebPw').value, clearWebPassword: $('#sClearPw').checked,
   };
   const r = await api('/api/settings', { method: 'PUT', body });
   if (!quiet) $('#setMsg').textContent = r.restartNeeded ? 'Saved. Restart the app for port/network changes.' : 'Saved.';

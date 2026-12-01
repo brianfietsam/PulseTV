@@ -233,20 +233,31 @@ class Vod {
     for (const k of ['movies', 'series']) { try { fs.unlinkSync(path.join(this.dataDir, `vod-${k}.json`)); } catch { /* ignore */ } }
   }
 
-  async categories(kind) {
+  // Categories the user hid from the movies / tv shows pages.
+  hidden(kind) { return new Set(this.cfg.get()[kind === 'movies' ? 'hiddenMovieCategories' : 'hiddenSeriesCategories'] || []); }
+  setHidden(kind, names) {
+    const list = [...new Set((Array.isArray(names) ? names : []).map(String))].slice(0, 5000);
+    this.cfg.update({ [kind === 'movies' ? 'hiddenMovieCategories' : 'hiddenSeriesCategories']: list });
+    return list;
+  }
+
+  // all: include hidden ones (flagged), for the show / hide panel.
+  async categories(kind, all = false) {
     const d = await this.ensure(kind);
-    const counts = new Map();
+    const counts = new Map(), hidden = this.hidden(kind);
     d.items.forEach((i) => counts.set(i.cat, (counts.get(i.cat) || 0) + 1));
-    return d.categories.map((c) => ({ ...c, count: counts.get(c.name) || 0 })).filter((c) => c.count);
+    const cats = d.categories.some((c) => c.name === 'Uncategorized') ? d.categories : [...d.categories, { id: '', name: 'Uncategorized' }];
+    return cats.map((c) => ({ ...c, count: counts.get(c.name) || 0, hidden: hidden.has(c.name) })).filter((c) => c.count && (all || !c.hidden));
   }
 
   async query({ kind, cat, q, sort, offset = 0, limit = 60 }) {
     const d = await this.ensure(kind);
     const needle = (q || '').toLowerCase().trim();
+    const hidden = this.hidden(kind);   // an explicitly picked category is shown even if hidden
     let list = [];
     for (let i = 0; i < d.items.length; i++) {
       const it = d.items[i];
-      if (cat && it.cat !== cat) continue;
+      if (cat ? it.cat !== cat : hidden.has(it.cat)) continue;
       if (needle && !d.lower[i].includes(needle)) continue;
       list.push(it);
     }

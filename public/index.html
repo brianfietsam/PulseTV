@@ -72,7 +72,9 @@
       <input id="moviesQ" type="search" placeholder="search movies" aria-label="Search movies">
       <select id="moviesCat" aria-label="Category"></select>
       <select id="moviesSort" aria-label="Sort by"><option value="boxoffice">box office (highest first)</option><option value="rating">rating</option><option value="added">recently added</option><option value="year">year</option><option value="name">title A-Z</option></select>
+      <button type="button" id="moviesCats" aria-expanded="false" aria-controls="moviesCatPanel">categories</button>
     </div>
+    <div id="moviesCatPanel" class="vcat" hidden></div>
     <p id="moviesNote" class="muted"></p>
     <div id="moviesGrid" class="grid"></div>
     <button type="button" id="moviesMore" hidden>show more</button>
@@ -95,6 +97,7 @@
     <h1 class="display">tv shows</h1>
     <div class="chips" id="tvLists" role="group" aria-label="TV show lists">
       <button type="button" data-list="library" class="on">On your provider</button>
+      <button type="button" data-list="discover">Discover</button>
       <button type="button" data-list="mine">My shows <span id="tvCount"></span></button>
     </div>
     <div id="tvLibrary">
@@ -102,10 +105,28 @@
       <input id="showsQ" type="search" placeholder="search tv shows" aria-label="Search tv shows">
       <select id="showsCat" aria-label="Category"></select>
       <select id="showsSort" aria-label="Sort by"><option value="added">recently updated</option><option value="rating">rating</option><option value="year">year</option><option value="name">title A-Z</option></select>
+      <button type="button" id="showsCats" aria-expanded="false" aria-controls="showsCatPanel">categories</button>
     </div>
+    <div id="showsCatPanel" class="vcat" hidden></div>
     <p id="showsNote" class="muted"></p>
     <div id="showsGrid" class="grid"></div>
     <button type="button" id="showsMore" hidden>show more</button>
+    </div>
+    <div id="tvDiscover" hidden>
+      <div class="chips" id="dcFilters" role="group" aria-label="Discover filters">
+        <button type="button" data-f="all" class="on">Everything hot</button>
+        <button type="button" data-f="trending">Trending this week</button>
+        <button type="button" data-f="airing">Airing now</button>
+        <button type="button" data-f="recent">New episodes (30 days)</button>
+        <button type="button" data-f="new">New series</button>
+        <button type="button" data-f="popular">Most popular</button>
+      </div>
+      <div class="libtools">
+        <select id="dcSort" aria-label="Sort by"><option value="popularity">most popular</option><option value="trending">trending rank</option><option value="latest">latest episode</option><option value="rating">rating</option><option value="added">recently updated on provider</option></select>
+      </div>
+      <p id="dcNote" class="muted"></p>
+      <div id="dcGrid" class="grid"></div>
+      <p class="muted tmdbnote">Popularity, air dates and posters from TMDB. Only shows your provider carries are listed. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
     </div>
     <div id="tvMine" hidden>
       <div class="item">
@@ -256,8 +277,9 @@
       <label>Live stream quality
         <select id="sLiveQ"><option>480p</option><option>720p</option><option>1080p</option><option value="copy">Passthrough video (needs H.264 source)</option></select>
       </label>
+      <label>Web username, optional <input id="sWebUser" autocomplete="off" placeholder="none (password only)"></label>
       <label>Web password <input id="sWebPw" type="password" autocomplete="new-password" placeholder="(unchanged)"></label>
-      <label class="chk"><input id="sClearPw" type="checkbox"><span>Remove password (LAN-only access)</span></label>
+      <label class="chk"><input id="sClearPw" type="checkbox"><span>Remove username and password (LAN-only access)</span></label>
       <div class="two">
         <label>Port <input id="sPort" type="number"></label>
         <label class="chk"><input id="sListen" type="checkbox"><span>Allow other devices on my network</span></label>
@@ -420,6 +442,7 @@
 <div id="login" hidden>
   <form id="loginForm">
     <h2 class="display">sign in</h2>
+    <input id="loginUser" placeholder="username" autocomplete="username" aria-label="Username" hidden>
     <input id="loginPw" type="password" placeholder="password" autocomplete="current-password" aria-label="Password">
     <button class="solid">enter</button>
     <p id="loginErr" class="err"></p>

@@ -98,6 +98,10 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(!JSON.stringify(await j('/api/settings')).includes('testkey'), 'TMDB key not exposed by settings API');
   const mcats = await j('/api/vod/categories?kind=movies');
   ok(mcats.length === 2 && mcats[0].count >= 1, 'movie categories');
+  await post('/api/vod/categories/hidden', { kind: 'movies', hidden: [mcats[0].name] }, 'PUT');
+  ok((await j('/api/vod/categories?kind=movies')).length === 1 && (await j('/api/vod/items?kind=movies')).total === 3 - mcats[0].count
+    && (await j('/api/vod/items?kind=series')).total === 1, 'hidden movie category left out; tv shows unaffected');
+  await post('/api/vod/categories/hidden', { kind: 'movies', hidden: [] }, 'PUT');
   let mv;
   for (let i = 0; i < 20; i++) { mv = await j('/api/vod/items?kind=movies&sort=boxoffice'); if (!mv.boxoffice.pending) break; await sleep(300); }
   mv = await j('/api/vod/items?kind=movies&sort=boxoffice');
@@ -362,6 +366,22 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(ml.items.length === 1 && ml.items[0].counts.total === 7 && ml.status.everyHours === 3 && ml.options.monitor.pilot, 'my shows list with counts, schedule and options');
   ok((await post('/api/shows', { id: '999' })).error, 'unknown show rejected');
 
+  // ---- tv discovery: popular / current shows, limited to the provider ----
+  const dc = await j('/api/vod/discover');
+  const dsp = dc.items[0];
+  ok(dc.items.length === 1 && dsp.provider.id === '7' && dsp.name === 'Space Show' && dc.checked === 2, 'discovery lists only shows the provider has');
+  ok(dsp.trending === 1 && dsp.popularRank === 1 && dsp.airing && dsp.recent && !dsp.isNew && dsp.rating === 8.2, 'discovery: trending rank, airing now, not a new series');
+  ok(dsp.lastEp.season === 2 && dsp.lastEp.num === 1 && dsp.nextEp.num === 2 && dsp.status === 'Returning Series' && dsp.network === 'Orbit TV', 'discovery: latest and next episode');
+  ok(dc.counts.trending === 1 && dc.counts.new === 0 && (await j('/api/vod/discover?filter=new')).items.length === 0 && (await j('/api/vod/discover?filter=airing&sort=latest')).items.length === 1, 'discovery filters and sorts');
+
+  // ---- show / hide VOD categories ----
+  await post('/api/vod/categories/hidden', { kind: 'series', hidden: ['Sci-Fi'] }, 'PUT');
+  ok((await j('/api/vod/categories?kind=series')).length === 0 && (await j('/api/vod/categories?kind=series&all=1'))[0].hidden === true, 'hidden series category flagged, left out of the dropdown');
+  ok((await j('/api/vod/items?kind=series')).total === 0 && (await j('/api/vod/items?kind=series&q=space')).total === 0 && (await j('/api/vod/items?kind=series&cat=Sci-Fi')).total === 1, 'hidden category left out of browsing and search, still pickable');
+  ok((await j('/api/vod/discover')).items.length === 0, 'hidden category left out of discovery');
+  await post('/api/vod/categories/hidden', { kind: 'series', hidden: [] }, 'PUT');
+  ok((await j('/api/vod/items?kind=series')).total === 1, 'category shown again');
+
   // naming and season folders (Settings → tv shows)
   await post('/api/settings', { tvSeasonFolders: false, tvNaming: 'episode' }, 'PUT');
   await post('/api/downloads', { type: 'episode', seriesId: '7', episodeId: '502' });
@@ -394,9 +414,18 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   const bad = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"x"}' });
   ok(bad.status === 401, 'wrong password rejected');
   const good = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"secret"}' });
-  const cookie = good.headers.get('set-cookie').split(';')[0];
+  let cookie = good.headers.get('set-cookie').split(';')[0];
   ok((await fetch(`${base}/api/channels`, { headers: { cookie } })).status === 200, 'login grants access');
   ok((await fetch(`${base}/api/watchlist`)).status === 401 && (await fetch(`${base}/dl/movie/503`)).status === 401, 'movies API and downloads require login');
+  // optional web username
+  await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ webUsername: 'Brian' }) });
+  ok((await fetch(`${base}/api/channels`, { headers: { cookie } })).status === 401, 'changing the username signs old sessions out');
+  ok((await (await fetch(`${base}/api/auth`)).json()).usernameSet === true, 'login page knows a username is needed');
+  const login = (body) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  ok((await login({ password: 'secret' })).status === 401 && (await login({ username: 'bob', password: 'secret' })).status === 401, 'wrong or missing username rejected');
+  const good2 = await login({ username: 'brian', password: 'secret' });
+  ok(good2.status === 200, 'username + password signs in (username not case-sensitive)');
+  cookie = good2.headers.get('set-cookie').split(';')[0];
   const j2 = async (u) => (await fetch(base + u, { headers: { cookie } })).json();
 
   // ---- copy a channel's direct provider link (signed-in users only) ----

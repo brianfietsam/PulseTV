@@ -13,6 +13,7 @@ const { Epg } = require('./epg');
 const { Downloads } = require('./downloads');
 const { findFfmpeg, listEncoders } = require('./ffmpeg');
 const { Tmdb } = require('./tmdb');
+const { TvDiscover } = require('./discover');
 const { Vod, findMatch } = require('./vod');
 const { Watchlist } = require('./watchlist');
 const { Shows, MONITOR, NEW_SEASONS } = require('./shows');
@@ -48,6 +49,7 @@ async function start({ dataDir, port, shell }) {
   const scheduler = new Scheduler({ cfg, dataDir, recorder, sources });
   const tmdb = new Tmdb({ cfg, dataDir });
   const vod = new Vod({ cfg, sources, tmdb, dataDir });
+  const discover = new TvDiscover({ tmdb, vod, dataDir });
   const downloads = new Downloads({ cfg, vod, dataDir, getFfmpeg });
   const watchlist = new Watchlist({ cfg, dataDir, tmdb, vod, sources });
   const shows = new Shows({ cfg, dataDir, vod, downloads });
@@ -58,7 +60,7 @@ async function start({ dataDir, port, shell }) {
   downloads.onShrunk = (from, to) => watchlist.relocate(from, to);
   const desktopToken = crypto.randomBytes(16).toString('hex');
 
-  const authToken = () => crypto.createHmac('sha256', cfg.get().sessionSecret).update('luxxetv-ok:' + cfg.get().webPassword).digest('hex');
+  const authToken = () => crypto.createHmac('sha256', cfg.get().sessionSecret).update('luxxetv-ok:' + (cfg.get().webUsername || '') + '|' + cfg.get().webPassword).digest('hex');
   const cookieOf = (req) => Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));
   const setAuthCookie = (res) => res.setHeader('Set-Cookie', `ltv=${authToken()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 86400}`);
   const passwordOk = (req) => {
@@ -168,18 +170,18 @@ async function start({ dataDir, port, shell }) {
     const ip = req.socket.remoteAddress;
     const f = failures.get(ip) || { n: 0, until: 0 };
     if (Date.now() < f.until) return res.status(429).json({ error: 'Too many attempts, wait a moment' });
-    const pw = cfg.get().webPassword;
-    const given = Buffer.from(String(req.body.password || ''));
-    const want = Buffer.from(pw);
-    if (pw && given.length === want.length && crypto.timingSafeEqual(given, want)) {
+    const { webPassword: pw, webUsername: user = '' } = cfg.get();
+    const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+    const userOk = !user || same(String(req.body.username || '').trim().toLowerCase(), user.toLowerCase());
+    if (pw && same(req.body.password, pw) && userOk) {
       failures.delete(ip); setAuthCookie(res); return res.json({ ok: true });
     }
     f.n++; if (f.n >= 5) f.until = Date.now() + Math.min(60000, 2000 * f.n); failures.set(ip, f);
-    res.status(401).json({ error: 'Wrong password' });
+    res.status(401).json({ error: cfg.get().webUsername ? 'Wrong username or password' : 'Wrong password' });
   }));
   app.get('/api/auth', (req, res) => {
     const who = principal(req);
-    res.json({ ok: !!who, passwordSet: !!cfg.get().webPassword, kind: who ? who.kind : null, role: who ? who.role : null });
+    res.json({ ok: !!who, passwordSet: !!cfg.get().webPassword, usernameSet: !!cfg.get().webUsername, kind: who ? who.kind : null, role: who ? who.role : null });
   });
 
   // ---- web app sign-in (see server/remote.js) ----
@@ -284,7 +286,12 @@ async function start({ dataDir, port, shell }) {
 
   // ---- movies & TV shows (Xtream VOD) ----
   const kindOf = (req) => (req.query.kind === 'series' ? 'series' : 'movies');
-  app.get('/api/vod/categories', wrap(async (req, res) => res.json(await vod.categories(kindOf(req)))));
+  app.get('/api/vod/categories', wrap(async (req, res) => res.json(await vod.categories(kindOf(req), !!req.query.all))));
+  app.put('/api/vod/categories/hidden', admin, (req, res) => res.json({ hidden: vod.setHidden(req.body.kind === 'series' ? 'series' : 'movies', req.body.hidden) }));
+  app.get('/api/vod/discover', wrap(async (req, res) => {
+    if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
+    res.json(await discover.list({ filter: req.query.filter, sort: req.query.sort }));
+  }));
   app.get('/api/vod/items', wrap(async (req, res) => {
     res.json(await vod.query({ kind: kindOf(req), cat: req.query.cat, q: req.query.q, sort: req.query.sort,
       offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 60, 200) }));
@@ -482,7 +489,8 @@ async function start({ dataDir, port, shell }) {
     if (p.autoUpdate !== undefined) p.autoUpdate = !!p.autoUpdate;
     if (p.source && !p.source.password) delete p.source.password;      // blank = keep
     if (p.webPassword === '') delete p.webPassword;                    // blank = keep
-    if (p.clearWebPassword) { p.webPassword = ''; delete p.clearWebPassword; }
+    if (p.clearWebPassword) { p.webPassword = ''; p.webUsername = ''; delete p.clearWebPassword; }
+    if (p.webUsername !== undefined) p.webUsername = String(p.webUsername).trim().slice(0, 64);
     if (p.tmdbKey === '' || p.tmdbKey === undefined) delete p.tmdbKey;  // blank = keep
     else p.tmdbKey = String(p.tmdbKey).trim();
     if (p.tmdbRegion !== undefined) p.tmdbRegion = /^[A-Za-z]{2}$/.test(String(p.tmdbRegion).trim()) ? String(p.tmdbRegion).trim().toUpperCase() : 'US';
@@ -499,9 +507,9 @@ async function start({ dataDir, port, shell }) {
     if (p.clearTmdbKey) p.tmdbKey = '';
     delete p.clearTmdbKey;
     cfg.update(p);
-    sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate();
+    sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate(); discover.invalidate();
     ffmpeg = findFfmpeg(cfg.get().ffmpegPath);
-    if (p.webPassword && (principal(req) || {}).kind !== 'remote') setAuthCookie(res);   // keep the current browser logged in
+    if ((p.webPassword || p.webUsername !== undefined) && (principal(req) || {}).kind !== 'remote') setAuthCookie(res);   // keep the current browser logged in
     res.json({ ok: true, restartNeeded: p.port !== undefined || p.listenAll !== undefined });
   }));
   app.get('/api/system', (req, res) => res.json({

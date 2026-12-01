@@ -1,0 +1,186 @@
+'use strict';
+// TV discovery: what is trending, popular, airing and new right now (TMDB), limited to the shows your provider carries.
+// TMDB's lists are fetched a few pages deep, matched against the provider's series catalog (TMDB id first, then title + year),
+// and only the matches get a details lookup (latest / next episode), cached on disk.
+const fs = require('fs');
+const path = require('path');
+const { parseVodName, norm } = require('./vod');
+
+const DAY = 86400000;
+const LIST_TTL = 6 * 3600 * 1000;
+const DETAIL_TTL = 12 * 3600 * 1000;
+const PAGES = 5;            // 20 shows per page per list
+const MAX_DETAILS = 250;
+const RECENT_DAYS = 30, NEW_DAYS = 180, SOON_DAYS = 8;
+
+const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+const yearOf = (d) => +String(d || '').slice(0, 4) || 0;
+const dateOf = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? t : null; };
+const img = (p) => (p ? `https://image.tmdb.org/t/p/w342${p}` : '');
+const push = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); };
+
+const FILTERS = ['all', 'trending', 'popular', 'airing', 'recent', 'new'];
+const SORTS = {
+  popularity: (a, b) => b.popularity - a.popularity,
+  trending: (a, b) => (a.trending || 1e9) - (b.trending || 1e9) || b.popularity - a.popularity,
+  latest: (a, b) => ((b.lastEp && b.lastEp.date) || 0) - ((a.lastEp && a.lastEp.date) || 0) || b.popularity - a.popularity,
+  rating: (a, b) => (b.rating || 0) - (a.rating || 0) || b.popularity - a.popularity,
+  added: (a, b) => b.provider.added - a.provider.added || b.popularity - a.popularity,
+};
+
+class TvDiscover {
+  constructor({ tmdb, vod, dataDir }) {
+    this.tmdb = tmdb; this.vod = vod;
+    this.file = path.join(dataDir, 'tv-details.json');
+    this.cand = null; this.loading = null; this.saveT = null;
+    this.details = new Map();
+    try {
+      for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(this.file, 'utf8')))) if (Date.now() - v.at < DETAIL_TTL) this.details.set(+k, v);
+    } catch { /* no cache yet */ }
+  }
+
+  invalidate() { this.cand = null; }
+
+  async _pages(p, params) {
+    const out = [];
+    for (let page = 1; page <= PAGES; page++) {
+      const j = await this.tmdb._get(p, { ...params, page: String(page) });
+      out.push(...(j.results || []));
+      if (page >= (j.total_pages || 1)) break;
+    }
+    return out;
+  }
+
+  // Every show on any of TMDB's lists, tagged with the lists it is on (and its rank where the order means something).
+  async _candidates() {
+    if (this.cand && Date.now() - this.cand.at < LIST_TTL) return this.cand;
+    if (!this.loading) {
+      this.loading = (async () => {
+        const now = Date.now();
+        const lists = [
+          ['trending', true, '/trending/tv/week', {}],
+          ['popular', true, '/tv/popular', {}],
+          ['airing', false, '/tv/on_the_air', {}],
+          ['recent', false, '/discover/tv', { sort_by: 'popularity.desc', include_adult: 'false', 'vote_count.gte': '5', 'air_date.gte': ymd(now - RECENT_DAYS * DAY), 'air_date.lte': ymd(now) }],
+          ['new', false, '/discover/tv', { sort_by: 'popularity.desc', include_adult: 'false', 'first_air_date.gte': ymd(now - NEW_DAYS * DAY), 'first_air_date.lte': ymd(now) }],
+        ];
+        const got = await Promise.allSettled(lists.map(([, , p, params]) => this._pages(p, params)));
+        if (got.every((g) => g.status === 'rejected')) throw got[0].reason;
+        const shows = new Map();
+        got.forEach((g, li) => {
+          if (g.status !== 'fulfilled') return;
+          const [tag, ranked] = lists[li];
+          g.value.forEach((s, i) => {
+            if (!s || !s.id || !(s.name || s.original_name)) return;
+            let x = shows.get(s.id);
+            if (!x) {
+              shows.set(s.id, x = { id: s.id, name: s.name || s.original_name, original: s.original_name || '', first: s.first_air_date || '',
+                poster: s.poster_path || '', overview: s.overview || '', popularity: 0, rating: s.vote_count >= 20 ? s.vote_average : null, tags: {} });
+            }
+            x.popularity = Math.max(x.popularity, s.popularity || 0);
+            if (!x.tags[tag]) x.tags[tag] = ranked ? i + 1 : true;
+          });
+        });
+        return (this.cand = { at: Date.now(), shows: [...shows.values()] });
+      })().finally(() => { this.loading = null; });
+    }
+    return this.loading;
+  }
+
+  // Provider series by TMDB id and by every normalised spelling of the title (hidden categories left out).
+  _index(items, hidden) {
+    const byTmdb = new Map(), byTitle = new Map();
+    for (const it of items) {
+      if (hidden.has(it.cat)) continue;
+      if (it.tmdb) push(byTmdb, String(it.tmdb), it);
+      const p = parseVodName(it.name);
+      for (const t of new Set([...p.titles, norm(it.title)])) if (t) push(byTitle, t, it);
+    }
+    return { byTmdb, byTitle };
+  }
+
+  _match(show, idx) {
+    let c = idx.byTmdb.get(String(show.id)) || [];
+    if (!c.length) {
+      const y = yearOf(show.first);
+      for (const t of new Set([norm(show.name), norm(show.original)].filter(Boolean))) {
+        for (const it of idx.byTitle.get(t) || []) if (!y || !it.year || Math.abs(it.year - y) <= 1) c.push(it);
+      }
+    }
+    // Several copies (languages, 4K...): the one the provider updated most recently.
+    return c.length ? c.reduce((a, b) => (b.added > a.added ? b : a)) : null;
+  }
+
+  async _detail(id) {
+    const hit = this.details.get(id);
+    if (hit && Date.now() - hit.at < DETAIL_TTL) return hit;
+    try {
+      const d = await this.tmdb.find('/tv/' + id);
+      const ep = (e) => (e && e.air_date ? { season: e.season_number || 0, num: e.episode_number || 0, name: e.name || '', date: dateOf(e.air_date) } : null);
+      const v = d ? {
+        at: Date.now(), status: d.status || '', seasons: d.number_of_seasons || 0, last: ep(d.last_episode_to_air), next: ep(d.next_episode_to_air),
+        genres: (d.genres || []).map((g) => g.name).slice(0, 3).join(', '), network: ((d.networks || [])[0] || {}).name || '',
+      } : { at: Date.now() };
+      this.details.set(id, v);
+      this._save();
+      return v;
+    } catch { return hit || null; }   // keep the list even when one lookup fails
+  }
+
+  _save() {
+    if (this.saveT) return;
+    this.saveT = setTimeout(() => {
+      this.saveT = null;
+      try { fs.writeFileSync(this.file, JSON.stringify(Object.fromEntries(this.details))); } catch { /* ignore */ }
+    }, 2000);
+    this.saveT.unref();
+  }
+
+  async _allDetails(ids) {
+    const out = new Array(ids.length);
+    let i = 0;
+    const worker = async () => { while (i < ids.length) { const n = i++; out[n] = await this._detail(ids[n]); } };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    return out;
+  }
+
+  async list({ filter, sort } = {}) {
+    filter = FILTERS.includes(filter) ? filter : 'all';
+    const cmp = SORTS[sort] || SORTS.popularity;
+    const [cand, lib] = await Promise.all([this._candidates(), this.vod.ensure('series')]);
+    const idx = this._index(lib.items, this.vod.hidden('series'));
+
+    // Most popular first, so when two TMDB shows land on the same provider entry the bigger one keeps it.
+    const seen = new Set(), matched = [];
+    for (const s of [...cand.shows].sort((a, b) => b.popularity - a.popularity)) {
+      const p = this._match(s, idx);
+      if (p && !seen.has(p.id)) { seen.add(p.id); matched.push({ s, p }); }
+    }
+    const det = await this._allDetails(matched.slice(0, MAX_DETAILS).map((m) => m.s.id));
+
+    const now = Date.now();
+    const all = matched.map(({ s, p }, i) => {
+      const d = det[i] || {};
+      const first = dateOf(s.first), last = d.last || null, next = d.next || null;
+      return {
+        tmdbId: s.id, name: s.name, year: yearOf(s.first) || p.year || 0, poster: img(s.poster) || p.logo, overview: s.overview,
+        popularity: Math.round(s.popularity), rating: s.rating, firstAir: first,
+        trending: s.tags.trending || null, popularRank: s.tags.popular || null,
+        airing: !!s.tags.airing || !!(next && next.date && next.date - now < SOON_DAYS * DAY) || !!(last && last.date && now - last.date < SOON_DAYS * DAY),
+        recent: !!s.tags.recent || !!(last && last.date && now - last.date < RECENT_DAYS * DAY),
+        isNew: !!s.tags.new || !!(first && now - first < NEW_DAYS * DAY && first <= now),
+        status: d.status || '', seasons: d.seasons || 0, network: d.network || '', genres: d.genres || '', lastEp: last, nextEp: next,
+        provider: { id: p.id, name: p.name, logo: p.logo, cat: p.cat, year: p.year, added: p.added > 1e12 ? p.added : p.added * 1000 },
+      };
+    });
+    const keep = {
+      all: () => true, trending: (x) => !!x.trending, popular: (x) => !!x.popularRank,
+      airing: (x) => x.airing, recent: (x) => x.recent || x.airing, new: (x) => x.isNew,
+    };
+    const counts = Object.fromEntries(FILTERS.map((f) => [f, all.filter(keep[f]).length]));
+    const items = all.filter(keep[filter]).sort(cmp);
+    return { items, counts, filter, region: this.tmdb.region(), updated: cand.at, checked: cand.shows.length };
+  }
+}
+
+module.exports = { TvDiscover };
