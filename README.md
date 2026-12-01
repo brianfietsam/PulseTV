@@ -32,7 +32,7 @@ Video never goes through Google: the web app talks to your server directly throu
 ## Quick start
 1. **Install the server.** Open the web app, sign in, and download *LuxxeTV Server for Windows* on the pairing screen (or run `npm run serve` on Linux/macOS with Node 18+ and ffmpeg).
 2. **Set it up on the PC.** The server opens its own window the first time (later: tray icon → *Open on this PC*). Add your playlist under Settings and pick the save folders.
-3. **Pair.** On the PC: Settings → *remote access* → *make pairing code*. In the web app: sign in → enter the code. Done: the server shows up in the web app on every device you sign in on.
+3. **Pair.** On the PC: Settings → *remote access* → *Generate Pairing Code*. In the web app: sign in → enter the code. Done: the server shows up in the web app on every device you sign in on.
 
 Pairing codes are single-use, expire after 15 minutes, and can grant **admin** (full control) or **viewer** (watch and record; no settings, provider links, folder browsing or updates). Admins can remove accounts at any time; their access stops immediately.
 

@@ -72,6 +72,8 @@ function startMockFirebase(port = 0) {
       if (url.pathname === '/downloads/server/latest.yml') return state.latestYml ? send(res, 200, state.latestYml, 'text/yaml') : send(res, 404, 'not found', 'text/plain');
       if (url.pathname === '/v1/accounts:signUp' && req.method === 'POST') {
         if (url.searchParams.get('key') !== 'mock-key') return send(res, 400, { error: { message: 'API key not valid' } });
+        // what Firebase answers while Authentication → Sign-in method → Anonymous is off
+        if (state.anonDisabled) return send(res, 400, { error: { code: 400, message: 'ADMIN_ONLY_OPERATION', errors: [{ message: 'ADMIN_ONLY_OPERATION', domain: 'global', reason: 'invalid' }] } });
         const uid = 'srv' + crypto.randomBytes(6).toString('hex');
         const rt = 'rt-' + crypto.randomBytes(8).toString('hex'); refresh.set(rt, uid);
         return send(res, 200, { idToken: anonToken(uid), refreshToken: rt, localId: uid, expiresIn: '3600' });

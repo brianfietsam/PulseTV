@@ -226,6 +226,25 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   ok(!app.remote.status().pairing, 'pairing code withdrawn after 5 wrong guesses');
   ok((await remote('/api/remote/pair', null, { method: 'POST', body: JSON.stringify({ uid: 'bob', nonce: 'x', code: bf.code }) })).status === 429, 'repeated wrong codes are rate-limited');
 
+  // ---- Anonymous sign-in turned off in Firebase (seen in the field as ADMIN_ONLY_OPERATION) ----
+  fb.state.anonDisabled = true;
+  const d2 = path.join(tmp, 'data-anon');
+  const port2 = await freePort();
+  fs.mkdirSync(d2, { recursive: true });
+  fs.writeFileSync(path.join(d2, 'config.json'), JSON.stringify({ port: port2, remote: { tunnel: 'manual', publicUrl: `http://localhost:${port2}`, website: fb.base } }));
+  const app2 = await start({ dataDir: d2, port: port2 });
+  const L2 = (u, o = {}) => fetch(`http://127.0.0.1:${port2}` + u, { ...o, headers: { 'Content-Type': 'application/json', ...(o.headers || {}) } });
+  const st2 = await until(async () => { const r = await (await L2('/api/remote')).json(); return r.cloud.state === 'error' && r.cloud; });
+  ok(st2 && /Anonymous sign-in is turned off/.test(st2.error) && /Authentication → Sign-in method/.test(st2.error) && !/ADMIN_ONLY_OPERATION/.test(st2.error), 'ADMIN_ONLY_OPERATION explained: turn on Anonymous sign-in');
+  const pc2 = await L2('/api/remote/pairing', { method: 'POST', body: '{"role":"admin"}' });
+  ok(pc2.status === 503 && /Anonymous sign-in/.test((await pc2.json()).error), 'Generate Pairing Code refuses with the same explanation');
+  fb.state.anonDisabled = false;
+  const again = await (await L2('/api/remote/sync', { method: 'POST' })).json();
+  ok(again.cloud.state === 'online' && !again.cloud.error, '"check again" links the server once Anonymous sign-in is on');
+  const pc3 = await (await L2('/api/remote/pairing', { method: 'POST', body: '{"role":"admin"}' })).json();
+  ok(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(pc3.code), 'a pairing code can then be generated');
+  await app2.shutdown();
+
   // ---- going offline ----
   await app.shutdown();
   ok(fb.data(`servers/${sid}`).online === false, 'server marks itself offline when it stops');

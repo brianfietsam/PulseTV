@@ -294,8 +294,9 @@
       <p class="muted">Make a code, then in the web app sign in and enter it. Codes work once and expire after 15 minutes.</p>
       <div class="row wrap">
         <select id="rmRole" aria-label="Access for the new account"><option value="admin">full control (admin)</option><option value="viewer">watch &amp; record only (viewer)</option></select>
-        <button type="button" id="rmPair" class="solid">make pairing code</button>
+        <button type="button" id="rmPair" class="solid">Generate Pairing Code</button>
       </div>
+      <div id="rmPairNote" class="note" hidden><p></p><button type="button" id="rmRetry">check again</button></div>
       <div id="rmCode" class="code" hidden></div>
       <div id="rmMembers"></div>
       <h2>connection</h2>
@@ -404,7 +405,7 @@
       <h2 class="display">pair</h2>
       <ol class="steps">
         <li>Install LuxxeTV Server on the PC that records: <span id="clDownload"></span></li>
-        <li>On that PC open LuxxeTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>make pairing code</i>.</li>
+        <li>On that PC open LuxxeTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>Generate Pairing Code</i>.</li>
         <li>Enter the code here.</li>
       </ol>
       <form id="clPairForm">
