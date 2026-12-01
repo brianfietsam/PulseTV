@@ -499,3 +499,4 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .steps a.btn{display:inline-flex;align-items:center;margin-top:6px}
 @media (max-width:520px){.status .st{grid-template-columns:1fr;gap:0}}
 .cl-in .brand{margin:0;font-size:26px;font-weight:700}.cl-in .brand span{color:var(--accent)}
+.note{display:flex;flex-wrap:wrap;align-items:center;gap:10px;border:1px solid var(--rec);border-radius:12px;padding:10px 12px}.note p{margin:0;flex:1;min-width:220px;font-size:.875rem}

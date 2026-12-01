@@ -548,6 +548,7 @@ async function start({ dataDir, port, shell }) {
     remote.syncSoon();
     res.json({ ok: true, cloud: remote.status(), tunnel: tunnel.status(), settings: remoteSettings() });
   }));
+  app.post('/api/remote/sync', admin, wrap(async (req, res) => { await remote.restart(); res.json({ cloud: remote.status(), tunnel: tunnel.status() }); }));
   app.post('/api/remote/tunnel/restart', admin, wrap(async (req, res) => { await tunnel.restart(); res.json(tunnel.status()); }));
   app.post('/api/remote/pairing', admin, wrap(async (req, res) => res.json(await remote.createPairing((req.body || {}).role))));
   app.delete('/api/remote/pairing', admin, wrap(async (req, res) => { await remote.cancelPairing(); res.json({ ok: true }); }));

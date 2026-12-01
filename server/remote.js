@@ -37,6 +37,19 @@ function newCode() {
   return [...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
 }
 
+// Firebase answers with bare codes; turn the ones a server owner can fix into instructions.
+function explainCloudError(e) {
+  const m = String((e && e.message) || e || '');
+  const fc = 'Firebase console';
+  if (/ADMIN_ONLY_OPERATION|OPERATION_NOT_ALLOWED/.test(m)) return `Anonymous sign-in is turned off for this Firebase project. In the ${fc} open Authentication → Sign-in method, enable Anonymous, then press "check again".`;
+  if (/API key not valid|API_KEY_INVALID|INVALID_API_KEY/i.test(m)) return 'The Firebase API key of the web app was rejected. Check the web app address, and the API key restrictions in Google Cloud → APIs & Services → Credentials.';
+  if (/identitytoolkit|Identity Toolkit API has not been used|SERVICE_DISABLED/i.test(m)) return `Firebase Authentication is not set up for this project. In the ${fc} open Authentication → Get started, then press "check again".`;
+  if (/The database \(default\) does not exist|database.*not.*exist/i.test(m)) return `There is no Firestore database yet. In the ${fc} open Firestore Database → Create database, then press "check again".`;
+  if (/Missing or insufficient permissions|PERMISSION_DENIED/i.test(m)) return 'Firestore refused the server. The security rules are probably not deployed yet: run the Release LuxxeTV workflow, then press "check again".';
+  if (/timed out|fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET/i.test(m)) return `Cannot reach Firebase (${m}). Check this PC's internet connection.`;
+  return m;
+}
+
 class Remote {
   constructor({ cfg, dataDir, tunnel, info, isBusyInfo, log, defaultWebsite }) {
     this.cfg = cfg; this.tunnel = tunnel; this.info = info || (() => ({}));
@@ -159,7 +172,7 @@ class Remote {
           else if (this.pairing) await this._clearPairing();
           this.st = { state: 'online', error: '', lastSync: Date.now() };
         } catch (e) {
-          this.st = { ...this.st, state: e.off ? 'off' : 'error', error: e.message };
+          this.st = { ...this.st, state: e.off ? 'off' : 'error', error: e.off ? e.message : explainCloudError(e), code: e.code || '' };
           if (!e.off) this.log('sync failed:', e.message);
         }
       } while (this.dirty && !this.stopped);
@@ -170,11 +183,13 @@ class Remote {
   // ---- pairing ----
   async createPairing(role = 'admin') {
     if (!ROLES.includes(role)) role = 'admin';
-    await this._connect();
+    try { await this._connect(); }
+    catch (e) { throw Object.assign(new Error(e.off ? e.message : explainCloudError(e)), { status: 503 }); }
     if (this.pairing) await this._clearPairing();
     this.pairing = { code: newCode(), role, expiresAt: Date.now() + CODE_TTL, attempts: 0 };
     await this._writePairing();
     await this.sync();
+    if (this.st.state !== 'online') throw Object.assign(new Error(this.st.error || 'Not linked to LuxxeTV cloud'), { status: 503 });
     return this.status().pairing;
   }
   async _writePairing() {
@@ -289,4 +304,4 @@ class Remote {
   }
 }
 
-module.exports = { Remote, normCode, newCode, ROLES };
+module.exports = { Remote, normCode, newCode, ROLES, explainCloudError };

@@ -697,8 +697,14 @@ async function loadRemote(keepForm) {
     $('#rmCode').replaceChildren(el('b', { textContent: p.code }), el('span', { className: 'muted', textContent: `${p.role} · expires in ${mins} min · enter it at ${c.website || 'the web app'}` }),
       el('button', { type: 'button', textContent: 'cancel code', onclick: async () => { await api('/api/remote/pairing', { method: 'DELETE' }).catch(() => {}); loadRemote(true); } }));
   }
+  // Pairing needs the cloud link: say why the button is off, in words, right under it.
+  const why = c.state === 'online' ? '' : c.state === 'off' ? (c.error || 'Enter the LuxxeTV web app address under connection below.')
+    : c.state === 'error' ? c.error : 'Connecting to LuxxeTV cloud…';
   $('#rmPair').disabled = c.state !== 'online';
-  $('#rmPair').title = c.state === 'online' ? '' : 'Link this server to the web app first (web app address below)';
+  $('#rmPair').title = why;
+  $('#rmPairNote').hidden = !why;
+  $('#rmPairNote p').textContent = why ? 'Generate Pairing Code is available once this server is linked to the web app. ' + why : '';
+  $('#rmRetry').hidden = c.state === 'off' && !c.website;
   $('#rmMembers').replaceChildren(...(c.members.length ? [el('h2', { textContent: 'paired accounts' })] : []), ...c.members.map((m) => el('div', { className: 'item' },
     el('div', { className: 't' }, el('b', { textContent: m.email || m.name || m.uid }),
       el('div', { className: 'muted', textContent: `${m.role} · paired ${stamp(m.pairedAt)}${m.lastSeen ? ' · last used ' + stamp(m.lastSeen) : ''}${r.you && r.you.uid === m.uid ? ' · you' : ''}` })),
@@ -717,6 +723,11 @@ async function loadRemote(keepForm) {
 $('#rmPair').onclick = async () => {
   try { await api('/api/remote/pairing', { method: 'POST', body: { role: $('#rmRole').value } }); loadRemote(true); }
   catch (e) { toast(e.message, true); }
+};
+$('#rmRetry').onclick = async () => {
+  $('#rmRetry').disabled = true; $('#rmPairNote p').textContent = 'Checking…';
+  try { await api('/api/remote/sync', { method: 'POST' }); } catch (e) { toast(e.message, true); }
+  $('#rmRetry').disabled = false; loadRemote(true);
 };
 $('#rmRestart').onclick = async () => { $('#rmMsg').textContent = 'Restarting tunnel…'; try { await api('/api/remote/tunnel/restart', { method: 'POST' }); $('#rmMsg').textContent = ''; } catch (e) { $('#rmMsg').textContent = e.message; } loadRemote(true); };
 $('#rmForm').onsubmit = async (e) => {
