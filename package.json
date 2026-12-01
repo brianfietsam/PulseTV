@@ -60,5 +60,8 @@
     "toolsets": {
       "nsis": "1.2.1"
     }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
   }
 }
