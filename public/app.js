@@ -128,18 +128,31 @@ function renderRail() {
 }
 function markRail() {
   document.querySelectorAll('.cat').forEach((b) => b.classList.toggle('on', !cur.q && b.dataset.cat === cur.cat));
-  $('.cat.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });   // keep the active category visible in the phone strip
+  $('.cat.on')?.scrollIntoView({ block: 'nearest' });   // keep the active category visible in the rail
 }
 function setTitle() {
-  $('#paneTitle').textContent = cur.q ? 'search' : cur.cat === FAV ? 'favorites' : cur.cat;
+  const name = cur.q ? 'search' : cur.cat === FAV ? 'favorites' : cur.cat;
+  $('#catCur').textContent = cur.cat === FAV ? 'favorites' : cur.cat;
+  $('#paneTitle').textContent = name;
   $('#paneTitle').title = cur.q ? `Results for "${cur.q}"` : '';
 }
 function selectCat(name) {
   cur.cat = name; cur.q = ''; $('#gq').value = '';
   prefs.set('cat', name);
+  setCatsOpen(false);
   setTitle(); markRail(); loadGuide(true);
 }
 $('#catFind').oninput = renderRail;
+// Phones (portrait): the category list opens over the guide from the "categories" button.
+function catsOpen() { return $('#view-guide').classList.contains('cats-open'); }
+function setCatsOpen(open) {
+  if (open === catsOpen()) return;
+  $('#view-guide').classList.toggle('cats-open', open);
+  $('#catToggle').setAttribute('aria-expanded', String(open));
+  if (open) { markRail(); $('#cats').scrollTop = 0; $('.cat.on')?.scrollIntoView({ block: 'nearest' }); }
+  else if ($('#catFind').value) { $('#catFind').value = ''; renderRail(); }
+}
+$('#catToggle').onclick = () => setCatsOpen(!catsOpen());
 
 let qt;
 $('#gq').oninput = () => {
@@ -456,7 +469,7 @@ function playChannel(ch) {
 /* ---------- keyboard (desktop speed) ---------- */
 addEventListener('keydown', (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-  if (e.key === 'Escape') { if (!$('#sheet').hidden) sheetClose(); else if (!$('#menu').hidden) closeMenu(); else if (!$('#stage').hidden) closeStage(); return; }
+  if (e.key === 'Escape') { if (!$('#sheet').hidden) sheetClose(); else if (!$('#menu').hidden) closeMenu(); else if (!$('#stage').hidden) closeStage(); else if (catsOpen()) { setCatsOpen(false); $('#catToggle').focus(); } return; }
   if (!$('#stage').hidden && !typing) {
     if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); zap(-1); }
     if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); zap(1); }

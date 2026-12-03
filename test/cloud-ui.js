@@ -112,6 +112,21 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.waitForSelector('.grow .chan', { timeout: 30000 });
   ok((await page.textContent('#rows')).includes('Test Pattern HD'), 'the guide loads from the server through the tunnel');
 
+  // Phone (portrait): categories sit behind a button and open as a vertical list.
+  await page.setViewportSize({ width: 390, height: 780 });
+  ok(await page.isVisible('#catToggle') && await page.isHidden('#cats'), 'phone: categories collapsed behind a button');
+  await page.click('#catToggle');
+  const boxes = await page.$$eval('#cats .cat', (bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y })));
+  ok(boxes.length > 1 && boxes.every((b, i) => !i || (b.x === boxes[0].x && b.y > boxes[i - 1].y)) && await page.isHidden('#rows'), 'phone: categories open as a vertical list over the guide');
+  const pick = await page.$eval('#cats .cat:nth-child(2)', (b) => b.dataset.cat);
+  await page.click('#cats .cat:nth-child(2)');
+  ok(await page.isHidden('#cats') && await page.isVisible('#rows') && (await page.textContent('#catCur')) === pick, 'phone: picking a category closes the list and shows it');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'guide-phone.png') });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  ok(await page.isHidden('#catToggle') && await page.isVisible('#cats'), 'desktop: categories rail is always shown');
+  await page.fill('#gq', 'test');
+  await page.waitForSelector('.grow .chan', { timeout: 30000 });
+
   await page.click('.grow .chan');
   await page.waitForFunction(() => { const v = document.querySelector('#video'); return v && v.readyState >= 2; }, null, { timeout: 45000 }).catch(() => {});
   const playing = await page.evaluate(() => document.querySelector('#video').readyState);
