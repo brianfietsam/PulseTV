@@ -118,6 +118,21 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   ok(playing >= 2, `live channel plays in the web app (readyState ${playing})`);
   await page.click('#stClose');
 
+  // A stream that fails to start (the server answers 502 on the playlist more often than hls.js retries)
+  // must not leave the player spinning: it shows the server's reason, rebuilds itself and then plays.
+  let refused = 0;
+  await page.route('**/live/**/index.m3u8*', (route) => {
+    if (refused++ < 4) return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'Stream failed to start', detail: 'provider busy' }) });
+    return route.continue();
+  });
+  await page.click('.grow .chan');
+  const said = await page.waitForFunction(() => /provider busy.*Retrying/.test(document.querySelector('#stStatus').textContent), null, { timeout: 30000 }).then(() => true).catch(() => false);
+  ok(said, 'a stream that fails to start explains why and retries');
+  await page.waitForFunction(() => document.querySelector('#video').readyState >= 2, null, { timeout: 60000 }).catch(() => {});
+  ok(await page.evaluate(() => document.querySelector('#video').readyState) >= 2 && refused > 4, `the player recovers once the server answers (${refused} playlist requests)`);
+  await page.unroute('**/live/**/index.m3u8*');
+  await page.click('#stClose');
+
   await page.click('#pivot [data-view="settings"]');
   await page.waitForSelector('#remotePanel:not([hidden])');
   ok(await page.isVisible('#account') && /dave@example\.com/.test(await page.textContent('#acWho')), 'settings shows the signed-in account');
@@ -125,6 +140,9 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   ok((await page.textContent('#rmStatus')).includes(pub), 'remote access panel shows the tunnel address');
   ok(/dave@example\.com/.test(await page.textContent('#rmMembers')), 'paired accounts listed');
   ok(await page.isVisible('#updatePanel'), 'updates panel shown');
+  const ver = require('../package.json').version;
+  const webLine = await page.waitForFunction((v) => document.querySelector('#about').textContent.includes('Web app: ' + v), ver, { timeout: 10000 }).then(() => true).catch(() => false);
+  ok(webLine, `about shows the web app version (${ver})`);
   await page.click('#browseDl');
   await page.waitForSelector('#picker:not([hidden])');
   await page.waitForFunction(() => document.querySelectorAll('#pkList button').length > 0);
