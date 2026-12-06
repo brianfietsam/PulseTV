@@ -412,16 +412,22 @@ async function start({ dataDir, port, shell }) {
   async function sendLivePlaylist(id, req, res) {
     const s = await live.ensure(id);
     const f = await live.waitPlaylist(s);
-    if (!f) return res.status(502).json({ error: 'Stream failed to start', detail: s.err.split('\n').pop() });
+    if (!f) {
+      const detail = s.err.trim().split('\n').pop() || (s.proc.exitCode === null ? 'no picture from the provider within 30 seconds' : 'ffmpeg stopped');
+      live.abandon(s);
+      return res.status(502).json({ error: 'Stream failed to start', detail });
+    }
     live.touch(id);
     res.set({ 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' });
     res.send(tokenizePlaylist(fs.readFileSync(f, 'utf8'), typeof req.query.t === 'string' ? req.query.t : ''));
   }
   function sendLiveSegment(id, file, res) {
     if (!SEGMENT.test(file)) return res.status(404).end();
+    const dir = live.dirFor(id);
+    if (!dir) return res.status(404).end();
     live.touch(id);
     res.set('Cache-Control', 'no-store');
-    res.sendFile(path.join(live.dirFor(id), file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
+    res.sendFile(path.join(dir, file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
   }
   app.get('/live/:id/index.m3u8', wrap((req, res) => sendLivePlaylist(req.params.id, req, res)));
   app.get('/live/:id/:file', (req, res) => sendLiveSegment(req.params.id, req.params.file, res));

@@ -377,29 +377,106 @@ async function unschedule(s, tile) {
    ============================================================ */
 let hls = null, stageChan = null;
 const video = $('#video');
+// Live streams start on the PC: ffmpeg connects to the provider and converts the first segment before
+// the playlist exists (the server waits up to 30 s), and the request then crosses the tunnel. hls.js's
+// defaults give up on the first playlist after 20 s, and a stream that ffmpeg restarts mid-show answers
+// the next playlist reload just as slowly, so allow for both.
+const HLS_CONFIG = {
+  liveSyncDurationCount: 3, maxBufferLength: 30,
+  manifestLoadPolicy: { default: { maxTimeToFirstByteMs: Infinity, maxLoadTimeMs: 45000,
+    timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+    errorRetry: { maxNumRetry: 2, retryDelayMs: 2000, maxRetryDelayMs: 8000 } } },
+  playlistLoadPolicy: { default: { maxTimeToFirstByteMs: 40000, maxLoadTimeMs: 45000,
+    timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+    errorRetry: { maxNumRetry: 3, retryDelayMs: 1000, maxRetryDelayMs: 8000 } } },
+};
+const RESTART_LIMIT = 6;          // full player restarts in a row before we stop and ask
+const STALL_MS = 25000;           // no picture progress this long while playing = stuck
+const FIRST_PICTURE_MS = 75000;   // before the first picture: server start (30 s) + tunnel + first segments
+let play = null;                  // the current source: { src, restarts, timers }
+function clearPlayTimers() { if (play) { clearTimeout(play.retry); clearInterval(play.watch); } }
 function stopVideo() {
   if (window.saveProgress) saveProgress();   // movies/episodes: remember where playback stopped
-  video.onerror = video.ontimeupdate = video.onpause = video.onended = video.onloadedmetadata = null;
+  clearPlayTimers(); play = null;
+  video.onerror = video.ontimeupdate = video.onpause = video.onended = video.onloadedmetadata = video.onplaying = null;
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute('src'); video.load();
+  $('#stStatus').replaceChildren();
+}
+const status = (m, retry) => {
+  $('#stStatus').replaceChildren(m || '', retry ? el('button', { type: 'button', className: 'solid', textContent: 'try again', onclick: () => play && restartPlayer(true) }) : '');
+};
+// The server explains a failed start in its JSON body ({ error, detail }); show that, not "networkError".
+function hlsErrorText(d) {
+  const x = d.networkDetails;
+  let body = '';
+  try { body = x && typeof x.responseText === 'string' ? x.responseText : ''; } catch { /* responseType not text */ }
+  try { const j = JSON.parse(body); if (j && j.error) return j.error + (j.detail ? ': ' + j.detail : ''); } catch { /* not JSON */ }
+  const code = d.response && d.response.code;
+  if (code === 401 || code === 403) return 'The server refused the stream (signed out?). Reload the page.';
+  if (code) return `The server replied HTTP ${code} (${d.details})`;
+  if (/TimeOut/i.test(d.details)) return 'The server took too long to start the stream';
+  return 'Could not reach the server (' + d.details + ')';
+}
+// A fatal hls.js error leaves the player dead: hls.startLoad() does not re-request a playlist that never
+// loaded, so the old "retrying" spun forever. Rebuild the player instead, backing off, then stop and ask.
+function restartPlayer(manual) {
+  if (!play) return;
+  const p = play;
+  clearTimeout(p.retry);
+  if (manual) p.restarts = 0;
+  if (hls) { hls.destroy(); hls = null; }
+  startHls(p);
+}
+function failPlayer(why) {
+  const p = play;
+  if (!p) return;
+  if (hls) { hls.destroy(); hls = null; }
+  p.restarts++;
+  if (p.restarts > RESTART_LIMIT) { status(`Playback stopped. ${why}.`, true); return; }
+  const wait = Math.min(15000, 1000 * 2 ** p.restarts);
+  status(`${why}. Retrying in ${Math.round(wait / 1000)} s (attempt ${p.restarts} of ${RESTART_LIMIT})…`);
+  clearTimeout(p.retry);
+  p.retry = setTimeout(() => { if (play === p) restartPlayer(false); }, wait);
+}
+function startHls(p) {
+  const h = hls = new Hls(HLS_CONFIG);
+  h.loadSource(p.src); h.attachMedia(video);
+  h.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+  h.on(Hls.Events.FRAG_BUFFERED, () => { if (hls === h) p.progressAt = Date.now(); });
+  h.on(Hls.Events.ERROR, (_, d) => {
+    if (hls !== h) return;
+    console.warn('hls', d.type, d.details, d.fatal ? '(fatal)' : '', d.response || '');
+    if (!d.fatal) return;
+    if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !p.mediaRecovered) { p.mediaRecovered = true; h.recoverMediaError(); return; }
+    failPlayer(d.type === Hls.ErrorTypes.NETWORK_ERROR ? hlsErrorText(d) : 'Playback failed (' + d.details + ')');
+  });
 }
 function attach(src) {
   stopVideo();
   src = media(src);
-  const status = (m) => { $('#stStatus').textContent = m; };
   status('Starting stream… the first picture takes about 10 seconds.');
-  video.onplaying = () => status('');
   if (src.includes('.m3u8') && window.Hls && Hls.isSupported()) {
-    hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 30 });
-    hls.loadSource(src); hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
-    hls.on(Hls.Events.ERROR, (_, d) => {
-      if (!d.fatal) return;
-      if (d.type === Hls.ErrorTypes.NETWORK_ERROR) { status('Connection hiccup, retrying…'); setTimeout(() => hls && hls.startLoad(), 2000); }
-      else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-      else status('Playback failed: ' + d.details);
-    });
-  } else { video.src = src; video.play().catch(() => {}); }
+    const p = play = { src, restarts: 0, progressAt: Date.now(), lastTime: -1 };
+    video.onplaying = () => { if (play === p) { p.restarts = 0; p.mediaRecovered = false; status(''); } };
+    // Watchdog: hls.js can sit without a fatal error (a restarted ffmpeg numbers its segments from 0
+    // again, the tunnel drops a request silently). If the picture has not moved for STALL_MS while the
+    // viewer has not paused, rebuild the player.
+    p.watch = setInterval(() => {
+      if (play !== p || !hls) return;
+      const t = video.currentTime;
+      if (t !== p.lastTime) { p.lastTime = t; if (!video.paused) p.progressAt = Date.now(); return; }
+      if (video.paused && video.readyState >= 2) { p.progressAt = Date.now(); return; }   // paused by the viewer
+      if (Date.now() - p.progressAt > (t > 0 ? STALL_MS : FIRST_PICTURE_MS)) {
+        p.progressAt = Date.now();
+        failPlayer('The stream stalled');
+      }
+    }, 5000);
+    startHls(p);
+  } else {
+    video.onplaying = () => status('');
+    video.src = src; video.play().catch(() => {});
+  }
 }
 function openStage(title, actions, src) {
   $('#stTitle').textContent = title;
@@ -663,13 +740,21 @@ async function loadSettings() {
     el('div', { className: 'muted', textContent: 'Away from home: use the LuxxeTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
   paintAbout(sys);
 }
+const webAppLine = el('div', { className: 'muted' });
 function paintAbout(sys) {
   $('#about').replaceChildren(el('h2', { textContent: 'about luxxetv' }),
     el('div', { className: 'muted', textContent: `Server: ${sys.serverName}` }),
     el('div', { className: 'muted', textContent: `Version: ${sys.version}` }),
     el('div', { className: 'muted', textContent: `Commit: ${sys.commit}` }),
     el('div', { className: 'muted', textContent: `Environment: ${sys.environment}` }),
-    el('div', { className: 'muted', textContent: `Build date: ${sys.buildDate ? new Date(sys.buildDate).toLocaleDateString() : 'development build'}` }));
+    el('div', { className: 'muted', textContent: `Build date: ${sys.buildDate ? new Date(sys.buildDate).toLocaleDateString() : 'development build'}` }),
+    webAppLine);
+  // In the web app the page comes from the website, not the PC, and is released separately from the server.
+  if (Remote.cloud && !webAppLine.textContent) {
+    fetch('/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((v) => {
+      if (v && v.version) webAppLine.textContent = `Web app: ${v.version} (${v.commit || '?'}, ${v.buildDate ? new Date(v.buildDate).toLocaleDateString() : '?'})`;
+    }).catch(() => {});
+  }
 }
 
 /* ---------- remote access: tunnel, cloud link, pairing, members ---------- */

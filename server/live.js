@@ -29,7 +29,9 @@ class Live {
     this.timer.unref();
   }
 
-  dirFor(id) { return path.join(this.root, String(id).replace(/[^\w-]/g, '_')); }
+  // Each start gets its own folder: a stopped ffmpeg still writes its last playlist as it exits, and its
+  // delayed clean-up must not hit the folder of the stream that replaced it.
+  dirFor(id) { const s = this.sessions.get(id); return s ? s.dir : null; }
 
   async ensure(id) {
     let s = this.sessions.get(id);
@@ -42,7 +44,8 @@ class Live {
       this._kill(oldest);
     }
     const url = await this.sources.streamUrl(id);
-    const dir = this.dirFor(id);
+    this.seq = (this.seq || 0) + 1;
+    const dir = path.join(this.root, String(id).replace(/[^\w-]/g, '_') + '-' + this.seq);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const c = this.cfg.get();
@@ -51,7 +54,9 @@ class Live {
     else args.push(...videoArgs(c.encoder, QUALITY[c.liveQuality] || QUALITY['720p']));
     const ab = (QUALITY[c.liveQuality] || QUALITY['720p']).audio;
     args.push('-c:a', 'aac', '-b:a', ab, '-ac', '2',
-      '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10',
+      // Number segments from the clock: when ffmpeg restarts mid-show (provider drop), players reloading the
+      // playlist then see the sequence move forward rather than jump back to 0, which hls.js can't follow.
+      '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-start_number', String(Math.floor(Date.now() / 1000)),
       '-hls_flags', 'delete_segments+independent_segments',
       '-hls_segment_filename', path.join(dir, 'seg_%05d.ts'), path.join(dir, 'index.m3u8'));
     const proc = spawn(ff.path, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
@@ -106,6 +111,10 @@ class Live {
     try { s.proc.kill(); } catch { /* ignore */ }
     setTimeout(() => fs.rmSync(s.dir, { recursive: true, force: true }), 1500).unref();
   }
+
+  // A live stream that produced no playlist in time: stop it, so the player's next try starts afresh
+  // instead of waiting on the same stuck ffmpeg.
+  abandon(s) { if (this.sessions.get(s.id) === s) this._kill(s); }
 
   touch(id) { const s = this.sessions.get(id); if (s) s.last = Date.now(); }
 
