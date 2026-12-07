@@ -134,18 +134,31 @@ function renderRail() {
 }
 function markRail() {
   document.querySelectorAll('.cat').forEach((b) => b.classList.toggle('on', !cur.q && b.dataset.cat === cur.cat));
-  $('.cat.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });   // keep the active category visible in the phone strip
+  $('.cat.on')?.scrollIntoView({ block: 'nearest' });   // keep the active category visible in the rail
 }
 function setTitle() {
-  $('#paneTitle').textContent = cur.q ? 'search' : cur.cat === FAV ? 'favorites' : cur.cat;
+  const name = cur.q ? 'search' : cur.cat === FAV ? 'favorites' : cur.cat;
+  $('#catCur').textContent = cur.cat === FAV ? 'favorites' : cur.cat;
+  $('#paneTitle').textContent = name;
   $('#paneTitle').title = cur.q ? `Results for "${cur.q}"` : '';
 }
 function selectCat(name) {
   cur.cat = name; cur.q = ''; $('#gq').value = '';
   prefs.set('cat', name);
+  setCatsOpen(false);
   setTitle(); markRail(); loadGuide(true);
 }
 $('#catFind').oninput = renderRail;
+// Phones (portrait): the category list opens over the guide from the "categories" button.
+function catsOpen() { return $('#view-guide').classList.contains('cats-open'); }
+function setCatsOpen(open) {
+  if (open === catsOpen()) return;
+  $('#view-guide').classList.toggle('cats-open', open);
+  $('#catToggle').setAttribute('aria-expanded', String(open));
+  if (open) { markRail(); $('#cats').scrollTop = 0; $('.cat.on')?.scrollIntoView({ block: 'nearest' }); }
+  else if ($('#catFind').value) { $('#catFind').value = ''; renderRail(); }
+}
+$('#catToggle').onclick = () => setCatsOpen(!catsOpen());
 
 let qt;
 $('#gq').oninput = () => {
@@ -159,15 +172,23 @@ $('#gq').oninput = () => {
 let gFrom = 0, gOffset = 0, gTotal = 0, gBusy = false, gToken = 0, gSched = [];
 let rowsList = [], progEls = [], gHours = 3;
 
+const DAY = 24 * HOUR;
+const ARCHIVE_BACK = 14 * DAY;   // furthest back the guide goes (providers keep catch-up for up to 14 days)
 function initDays() {
   const days = $('#gDay'); days.replaceChildren();
+  // past days: only catch-up channels have programmes there
+  for (let i = -3; i < 0; i++) {
+    const d = new Date(); d.setDate(d.getDate() + i); d.setHours(18, 0, 0, 0);
+    days.append(el('option', { value: +d, textContent: (i === -1 ? 'yesterday' : d.toLocaleDateString([], { weekday: 'long' }).toLowerCase()) + ' (catch-up)' }));
+  }
   for (let i = 0; i < 4; i++) {
     const d = new Date(); d.setDate(d.getDate() + i); d.setHours(i === 0 ? 0 : 18, 0, 0, 0);
     days.append(el('option', { value: i === 0 ? 'now' : +d, textContent: i === 0 ? 'today' : i === 1 ? 'tomorrow' : d.toLocaleDateString([], { weekday: 'long' }).toLowerCase() }));
   }
+  days.value = 'now';   // the past days come first in the list
 }
 const nowStart = () => snap30(Date.now());
-const clampFrom = (ms) => Math.min(Math.max(ms, snap30(Date.now() - HOUR)), Date.now() + 70 * HOUR);
+const clampFrom = (ms) => Math.min(Math.max(ms, snap30(Date.now() - ARCHIVE_BACK)), Date.now() + 70 * HOUR);
 function jump(ms) { gFrom = clampFrom(ms); loadGuide(true); }
 $('#gNow').onclick = () => { $('#gDay').value = 'now'; jump(nowStart()); };
 $('#gPrev').onclick = () => jump(gFrom - 2 * HOUR);
@@ -245,7 +266,7 @@ async function loadGuide(reset = true) {
     const rowsEl = $('#rows');
     rowsEl.querySelector('.sentinel')?.remove();
     r.rows.forEach((row, i) => {
-      rowsList.push({ id: row.id, name: row.name, logo: row.logo });
+      rowsList.push({ id: row.id, name: row.name, logo: row.logo, archive: row.archive || 0 });
       rowsEl.append(buildRow(row, r, M, i));
     });
     gOffset += r.rows.length;
@@ -286,12 +307,17 @@ function buildRow(row, r, M, i) {
 
 const isSched = (cid, p) => gSched.some((x) => x.channelId === cid && x.start === p.s);
 
+// A programme the provider still has in its catch-up archive (ended, or on now: start over).
+const inArchive = (row, p, now = Date.now()) => !!row.archive && p.s < now && p.s >= now - row.archive * DAY;
+
 function progTile(row, p, r, M) {
   const s = Math.max(p.s, r.from), e = Math.min(p.e, r.to);
   const w = (e - s) / 60000 * M.ppm - 2;
   const now = Date.now();
   const airing = p.s <= now && p.e > now;
-  const b = el('button', { type: 'button', className: 'prog' + (airing ? ' now' : '') + (isSched(row.id, p) ? ' sched' : ''), title: p.t },
+  const past = p.e <= now, arch = past && inArchive(row, p, now);
+  const b = el('button', { type: 'button', className: 'prog' + (airing ? ' now' : '') + (past ? ' past' : '') + (arch ? ' arch' : '') + (isSched(row.id, p) ? ' sched' : ''),
+    title: p.t + (arch ? ' (catch-up)' : '') },
     el('span', { className: 'ti', textContent: p.t }), w >= 110 ? el('span', { className: 'tm', textContent: clock(p.s) }) : null);
   b.style.left = (s - r.from) / 60000 * M.ppm + 'px';
   b.style.width = Math.max(4, w) + 'px';
@@ -339,10 +365,18 @@ function openMenu(ev, row, p, tile) {
     el('b', { textContent: p.t }),
     el('div', { className: 'muted', textContent: `${row.name} · ${dayLabel(p.s)} ${clock(p.s)} to ${clock(p.e)}${airing ? ' · on now' : ''}` }),
     p.d ? el('p', { textContent: p.d }) : null)];
+  const ended = p.e <= now, arch = inArchive(row, p, now);
   if (airing) items.push(act('watch now', 'go', () => playChannel(row)));
+  if (airing && arch) items.push(act('⟲ start over (from the beginning)', '', () => playCatchup(row, p)));
+  if (ended && arch) {
+    items.push(act('▶ watch (catch-up)', 'go', () => playCatchup(row, p)));
+    items.push(act('record from the catch-up archive', '', () => recordCatchup(row, p), true));
+  }
+  if (ended && !arch) items.push(el('div', { className: 'muted note', textContent: row.archive ? `Older than the ${row.archive}-day catch-up archive of ${row.name}.` : `${row.name} has no catch-up archive, so ended programmes can't be replayed.` }));
+  if (row.archive) items.push(act(`⟲ catch-up list for ${row.name}`, '', () => openCatchup(row)));
   items.push(act('copy m3u link for ' + row.name, '', () => shareChannel(row)));
   if (existing) items.push(act('cancel this recording', '', () => unschedule(existing, tile)));
-  else {
+  else if (!ended) {
     items.push(act(airing ? 'record from now' : 'record', '', () => schedule(row, p, 'none', tile), true));
     items.push(act('record every day at this time', '', () => schedule(row, p, 'daily', tile), true));
     items.push(act('record every week at this time', '', () => schedule(row, p, 'weekly', tile), true));
@@ -446,7 +480,7 @@ function failPlayer(why) {
   p.retry = setTimeout(() => { if (play === p) restartPlayer(false); }, wait);
 }
 function startHls(p) {
-  const h = hls = new Hls(HLS_CONFIG);
+  const h = hls = new Hls({ ...HLS_CONFIG, ...(p.hlsExtra || {}) });
   h.loadSource(p.src); h.attachMedia(video);
   h.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
   h.on(Hls.Events.FRAG_BUFFERED, () => { if (hls === h) p.progressAt = Date.now(); });
@@ -458,12 +492,12 @@ function startHls(p) {
     failPlayer(d.type === Hls.ErrorTypes.NETWORK_ERROR ? hlsErrorText(d) : 'Playback failed (' + d.details + ')');
   });
 }
-function attach(src) {
+function attach(src, opts = {}) {
   stopVideo();
   src = media(src);
-  status('Starting stream… the first picture takes about 10 seconds.');
+  status(opts.status || 'Starting stream… the first picture takes about 10 seconds.');
   if (src.includes('.m3u8') && window.Hls && Hls.isSupported()) {
-    const p = play = { src, restarts: 0, progressAt: Date.now(), lastTime: -1 };
+    const p = play = { src, restarts: 0, progressAt: Date.now(), lastTime: -1, hlsExtra: opts.hls };
     video.onplaying = () => { if (play === p) { p.restarts = 0; p.mediaRecovered = false; status(''); } };
     // Watchdog: hls.js can sit without a fatal error (a restarted ffmpeg numbers its segments from 0
     // again, the tunnel drops a request silently). If the picture has not moved for STALL_MS while the
@@ -484,12 +518,12 @@ function attach(src) {
     video.src = src; video.play().catch(() => {});
   }
 }
-function openStage(title, actions, src) {
+function openStage(title, actions, src, opts) {
   $('#stTitle').textContent = title;
   $('#stActions').replaceChildren(...actions);
   $('#stNext').replaceChildren();
   $('#stage').hidden = false;
-  attach(src);
+  attach(src, opts);
   $('#stClose').focus({ preventScroll: true });
 }
 function closeStage() { stopVideo(); $('#stage').hidden = true; stageChan = null; }
@@ -523,7 +557,8 @@ function playChannel(ch) {
     catch (e) { toast(e.message, true); }
   };
   const share = el('button', { type: 'button', textContent: '⧉ copy m3u link', title: 'Copy the provider stream link (includes your provider login)', onclick: () => shareChannel(ch) });
-  openStage(ch.name, [favBtn, share, sel, rec,
+  const rewind = ch.archive ? el('button', { type: 'button', textContent: '⟲ catch-up', title: `Programmes from the last ${ch.archive} day${ch.archive > 1 ? 's' : ''}`, onclick: () => openCatchup(ch) }) : null;
+  openStage(ch.name, [favBtn, rewind, share, sel, rec,
     el('button', { type: 'button', textContent: '▲ previous', onclick: () => zap(-1) }),
     el('button', { type: 'button', textContent: '▼ next', onclick: () => zap(1) })],
   `/live/${encodeURIComponent(ch.id)}/index.m3u8`);
@@ -536,10 +571,88 @@ function playChannel(ch) {
   }).catch(() => {});
 }
 
+/* ============================================================
+   CATCH-UP: the provider's archive of past programmes
+   ============================================================ */
+const catchupSrc = (ch, s, e) => `/catchup/${encodeURIComponent(ch.id)}/${s}/${e}/index.m3u8`;
+const floorMin = (ms) => Math.floor(ms / 60000) * 60000;
+
+// p: { t, d, s, e } as in the guide. Programmes on now replay from their start up to the present.
+function playCatchup(ch, p) {
+  stageChan = null;
+  const s = floorMin(p.s), e = p.e;
+  const ended = e <= Date.now();
+  const rec = ended ? el('button', { type: 'button', className: 'rec', textContent: '● record this', onclick: () => recordCatchup(ch, p) }) : null;
+  openStage(`${p.t} · ${ch.name}`, [
+    el('button', { type: 'button', textContent: '● back to live', onclick: () => playChannel(ch) }),
+    el('button', { type: 'button', textContent: '⟲ catch-up list', onclick: () => openCatchup(ch) }),
+    el('button', { type: 'button', textContent: '⟲ start over', onclick: () => { video.currentTime = 0; video.play().catch(() => {}); } }),
+    rec], catchupSrc(ch, s, e),
+  { hls: { startPosition: 0 }, status: "Fetching from your provider's archive… the first picture takes up to 30 seconds." });
+  $('#stNext').replaceChildren(el('div', {}, el('b', { textContent: p.t }),
+    el('span', { className: 'muted', textContent: `${dayLabel(p.s)} ${clock(p.s)} to ${clock(p.e)} · catch-up${ended ? '' : ' (still on: plays up to now)'}` })),
+    p.d ? el('div', {}, el('span', { className: 'muted', textContent: p.d })) : '');
+}
+
+async function recordCatchup(ch, p, opts = {}) {
+  try {
+    const r = await api('/api/record', { method: 'POST', body: { channelId: ch.id, title: p.t, archive: { start: p.s, end: p.e }, pad: opts.pad !== false } });
+    toast(`Recording ${p.t} from the catch-up archive. It saves faster than real time and shows under recordings.`);
+    pollStatus();
+    return r;
+  } catch (e) { toast(e.message, true); }
+}
+
+// The channel's catch-up list (newest first, by day), plus a free time range for anything the guide misses.
+async function openCatchup(ch) {
+  const current = showSheet(`catch-up · ${ch.name}`, { meta: [`the last ${ch.archive} day${ch.archive > 1 ? 's' : ''}`, 'watch or record anything still in your provider\'s archive'] });
+  $('#shBody').replaceChildren(el('div', { className: 'muted', textContent: 'loading the archive…' }));
+  let r;
+  try { r = await api('/api/catchup/' + encodeURIComponent(ch.id)); }
+  catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
+  if (!current()) return;
+  const body = [];
+  if (r.listingError) body.push(el('div', { className: 'muted', textContent: `The provider's archive list did not load (${r.listingError}); showing the guide instead.` }));
+  if (!r.items.length) body.push(el('div', { className: 'muted', textContent: 'No programme listings for this channel. Use a time range below.' }));
+  let day = '';
+  for (const it of r.items) {
+    const d = dayLabel(it.start);
+    if (d !== day) { day = d; body.push(el('div', { className: 'cu-day', textContent: d === dayLabel(Date.now()) ? 'today' : d })); }
+    const p = { t: it.title || 'Untitled', d: it.desc, s: it.start, e: it.end };
+    const missing = it.archived === false && !it.airing;
+    body.push(el('div', { className: 'ep cu' + (missing ? ' gone' : '') },
+      el('div', { className: 'et' }, el('span', { textContent: p.t }),
+        el('small', { className: missing ? 'err' : '', textContent: `${clock(it.start)} to ${clock(it.end)}${it.airing ? ' · on now' : ''}${missing ? ' · the provider says this one is not archived' : ''}` })),
+      el('button', { type: 'button', className: 'solid', textContent: it.airing ? '⟲ start over' : '▶ watch', onclick: () => { sheetClose(); playCatchup(ch, p); } }),
+      it.airing ? null : el('button', { type: 'button', textContent: '● record', onclick: () => recordCatchup(ch, p) })));
+  }
+  body.push(customRange(ch, r.from));
+  $('#shBody').replaceChildren(...body);
+}
+
+// Any stretch of the archive: e.g. a game that ran past its guide slot.
+function customRange(ch, from) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const local = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const start = el('input', { type: 'datetime-local', min: local(from), max: local(Date.now()), value: local(floorMin(Date.now() - 3 * HOUR)), 'aria-label': 'Start time' });
+  const mins = el('input', { type: 'number', min: 1, max: 720, step: 1, value: 180, 'aria-label': 'Length in minutes' });
+  const pick = () => {
+    const s = floorMin(new Date(start.value).getTime()), m = Math.round(+mins.value);
+    if (!(s > 0) || !(m > 0)) { toast('Pick a start time and a length', true); return null; }
+    return { t: `${ch.name} ${dayLabel(s)} ${clock(s)}`, d: '', s, e: Math.min(s + m * 60000, Date.now()) };
+  };
+  return el('div', { className: 'cu-range' },
+    el('div', { className: 'cu-day', textContent: 'any time range' }),
+    el('div', { className: 'row' }, el('label', {}, 'from ', start), el('label', {}, 'minutes ', mins)),
+    el('div', { className: 'row' },
+      el('button', { type: 'button', textContent: '▶ watch', onclick: () => { const p = pick(); if (p) { sheetClose(); playCatchup(ch, p); } } }),
+      el('button', { type: 'button', textContent: '● record', onclick: () => { const p = pick(); if (p) recordCatchup(ch, p, { pad: false }); } })));
+}
+
 /* ---------- keyboard (desktop speed) ---------- */
 addEventListener('keydown', (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-  if (e.key === 'Escape') { if (!$('#sheet').hidden) sheetClose(); else if (!$('#menu').hidden) closeMenu(); else if (!$('#stage').hidden) closeStage(); return; }
+  if (e.key === 'Escape') { if (!$('#sheet').hidden) sheetClose(); else if (!$('#menu').hidden) closeMenu(); else if (!$('#stage').hidden) closeStage(); else if (catsOpen()) { setCatsOpen(false); $('#catToggle').focus(); } return; }
   if (!$('#stage').hidden && !typing) {
     if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); zap(-1); }
     if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); zap(1); }
@@ -562,6 +675,10 @@ async function pollStatus() {
 }
 let activeSig = '';
 function activeInfo(r) {
+  if (r.archive) {
+    const total = (r.archive.end - r.archive.start) / 1000;
+    return `${fmtSize(r.bytes)} · from catch-up (aired ${stamp(r.archive.start)}) · ${Math.min(100, Math.round(r.archive.done / total * 100))}% saved${r.status === 'processing' ? ' · removing commercials…' : ''}`;
+  }
   return `${fmtSize(r.bytes)} · started ${stamp(r.startedAt)}${r.endAt ? ' · ends ' + clock(r.endAt) : ''}${r.status === 'processing' ? ' · removing commercials…' : ''}`;
 }
 function renderActive(s) {

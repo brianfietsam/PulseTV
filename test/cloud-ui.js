@@ -116,6 +116,21 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.waitForSelector('.grow .chan', { timeout: 30000 });
   ok((await page.textContent('#rows')).includes('Test Pattern HD'), 'the guide loads from the server through the tunnel');
 
+  // Phone (portrait): categories sit behind a button and open as a vertical list.
+  await page.setViewportSize({ width: 390, height: 780 });
+  ok(await page.isVisible('#catToggle') && await page.isHidden('#cats'), 'phone: categories collapsed behind a button');
+  await page.click('#catToggle');
+  const boxes = await page.$$eval('#cats .cat', (bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y })));
+  ok(boxes.length > 1 && boxes.every((b, i) => !i || (b.x === boxes[0].x && b.y > boxes[i - 1].y)) && await page.isHidden('#rows'), 'phone: categories open as a vertical list over the guide');
+  const pick = await page.$eval('#cats .cat:nth-child(2)', (b) => b.dataset.cat);
+  await page.click('#cats .cat:nth-child(2)');
+  ok(await page.isHidden('#cats') && await page.isVisible('#rows') && (await page.textContent('#catCur')) === pick, 'phone: picking a category closes the list and shows it');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'guide-phone.png') });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  ok(await page.isHidden('#catToggle') && await page.isVisible('#cats'), 'desktop: categories rail is always shown');
+  await page.fill('#gq', 'test');
+  await page.waitForSelector('.grow .chan', { timeout: 30000 });
+
   await page.click('.grow .chan');
   await page.waitForFunction(() => { const v = document.querySelector('#video'); return v && v.readyState >= 2; }, null, { timeout: 45000 }).catch(() => {});
   const playing = await page.evaluate(() => document.querySelector('#video').readyState);
@@ -136,6 +151,39 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   ok(await page.evaluate(() => document.querySelector('#video').readyState) >= 2 && refused > 4, `the player recovers once the server answers (${refused} playlist requests)`);
   await page.unroute('**/live/**/index.m3u8*');
   await page.click('#stClose');
+
+  // ---- catch-up: go back in the guide, replay an ended programme, open the channel's archive, record from it ----
+  ok(await page.inputValue('#gDay') === 'now', 'the day picker starts on today');
+  const catchupReqs = [];
+  page.on('request', (r) => { if (r.url().includes('/catchup/')) catchupReqs.push(r.url()); });
+  await page.click('#gPrev'); await page.waitForTimeout(300); await page.click('#gPrev');
+  await page.waitForSelector('.prog.arch', { timeout: 30000 });
+  ok(await page.locator('.prog.arch').count() >= 2, 'ended programmes on a catch-up channel are marked in the guide');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'catchup-guide.png') });
+  await page.locator('.prog.arch').first().click();
+  await page.waitForSelector('#menu:not([hidden])');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'catchup-menu.png') });
+  ok(await page.isVisible('#menu button:has-text("watch (catch-up)")') && await page.isVisible('#menu button:has-text("record from the catch-up archive")'), 'catch-up actions offered for an ended programme');
+  ok(!(await page.isVisible('#menu button:has-text("record every day")')), 'no live-recording options for a programme that has ended');
+  await page.click('#menu button:has-text("watch (catch-up)")');
+  await page.waitForFunction(() => document.querySelector('#video').readyState >= 2, null, { timeout: 60000 }).catch(() => {});
+  ok(await page.evaluate(() => document.querySelector('#video').readyState) >= 2, 'an ended programme plays from the archive in the web app');
+  ok(catchupReqs.some((u) => /\/catchup\/1\/\d+\/\d+\/index\.m3u8\?t=/.test(u)) && catchupReqs.some((u) => /seg_\d+\.ts\?t=/.test(u)), 'catch-up playlist and segments carry the session token');
+  ok(/catch-up/.test(await page.textContent('#stNext')), 'the player says it is playing from catch-up');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'catchup-player.png') });
+  await page.click('#stActions button:has-text("catch-up list")');
+  await page.waitForSelector('#sheet:not([hidden]) .ep.cu', { timeout: 30000 });
+  ok(/catch-up · Test Pattern HD/.test(await page.textContent('#shTitle')) && /Archived 2/.test(await page.textContent('#shBody')) && /on now/.test(await page.textContent('#shBody')), 'the channel catch-up list shows archived programmes and the one on now');
+  ok(await page.isVisible('#shBody .cu-range input[type=datetime-local]'), 'any time range can be picked');
+  await page.locator('#shBody .ep.cu', { hasText: 'Archived 2' }).locator('button:has-text("record")').click();
+  await page.waitForFunction(() => /from the catch-up archive/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 }).catch(() => {});
+  const st = await (await fetch(`http://127.0.0.1:${port}/api/record/status`)).json();
+  const arc = [...st.active, ...st.recent].find((r) => r.title === 'Archived 2');
+  ok(arc && arc.archive && arc.archive.end - arc.archive.start === 33 * 60000, 'record from the archive: the programme plus the usual padding (1 min before, 2 after)');
+  if (process.env.SHOT_DIR) await page.locator('#sheet .sh-in').screenshot({ path: path.join(process.env.SHOT_DIR, 'catchup-sheet.png') });
+  await page.click('#shClose');
+  await page.click('#stClose');
+  if (arc && arc.status !== 'done') await fetch(`http://127.0.0.1:${port}/api/record/${arc.id}/stop`, { method: 'POST' });
 
   await page.click('#pivot [data-view="settings"]');
   await page.waitForSelector('#remotePanel:not([hidden])');

@@ -98,6 +98,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
   const vod = rich ? [...library, ...releases] : [...library];
   const drops = new Set([903]);   // first download of these is cut off mid-way to exercise resume
   const hits = [], ranges = [];
+  const archived = (id) => (rich ? RICH_CHANNELS[+id - 1] && RICH_CHANNELS[+id - 1][1] === '1' : id === '1');
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     if (u.pathname.startsWith('/tmdb/3/')) return tmdb(u, req, res);
@@ -123,12 +124,24 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
       const a = u.searchParams.get('action');
       res.setHeader('Content-Type', 'application/json');
       if (rich && a === 'get_live_categories') return res.end(JSON.stringify(RICH_CATS.map(([id, n]) => ({ category_id: id, category_name: n }))));
-      if (rich && a === 'get_live_streams') return res.end(JSON.stringify(RICH_CHANNELS.map(([n, c], i) => ({ stream_id: i + 1, name: n, category_id: c, stream_icon: '', epg_channel_id: 'ch.' + (i + 1) }))));
+      if (rich && a === 'get_live_streams') return res.end(JSON.stringify(RICH_CHANNELS.map(([n, c], i) => ({ stream_id: i + 1, name: n, category_id: c, stream_icon: '', epg_channel_id: 'ch.' + (i + 1),
+        ...(c === '1' ? { tv_archive: 1, tv_archive_duration: '2' } : {}) }))));   // sports channels keep 2 days of catch-up
       if (a === 'get_live_categories') return res.end(JSON.stringify([{ category_id: '1', category_name: 'Test' }, { category_id: '2', category_name: 'Other' }]));
+      if (!a) return res.end(JSON.stringify({ user_info: { auth: 1, status: 'Active', active_cons: String(srv.busy ? 2 : 0), max_connections: '2' }, server_info: { timezone: srv.tz } }));
       if (a === 'get_live_streams') return res.end(JSON.stringify([
-        { stream_id: 1, name: 'Test Pattern HD', category_id: '1', stream_icon: '', epg_channel_id: 'Test.One' },
+        { stream_id: 1, name: 'Test Pattern HD', category_id: '1', stream_icon: '', epg_channel_id: 'Test.One', tv_archive: 1, tv_archive_duration: '2' },
         { stream_id: 2, name: 'Second Channel', category_id: '2', stream_icon: '', epg_channel_id: '' }]));
       if (a === 'get_short_epg') return res.end(JSON.stringify({ epg_listings: [{ title: Buffer.from('Test Show').toString('base64'), description: Buffer.from('Fake EPG').toString('base64'), start_timestamp: String(Date.now() / 1000 - 600 | 0), stop_timestamp: String(Date.now() / 1000 + 1200 | 0) }] }));
+      if (a === 'get_simple_data_table') {   // the provider's catch-up list: 30-minute slots, the last 3 hours, archived
+        const slot = Math.floor(Date.now() / 1800000) * 1800000;
+        const listings = [];
+        for (let k = 6; k >= 0; k--) {
+          const st = slot - k * 1800000;
+          listings.push({ title: Buffer.from(k ? `Archived ${k}` : 'On Now').toString('base64'), description: Buffer.from('From the archive').toString('base64'),
+            start_timestamp: String(st / 1000), stop_timestamp: String(st / 1000 + 1800), has_archive: k ? 1 : 0, now_playing: k ? 0 : 1 });
+        }
+        return res.end(JSON.stringify({ epg_listings: archived(u.searchParams.get('stream_id')) ? listings : [] }));
+      }
       if (a === 'get_vod_categories') return res.end(JSON.stringify([{ category_id: '10', category_name: 'Action' }, { category_id: '11', category_name: 'Drama' }]));
       if (a === 'get_vod_streams') return res.end(JSON.stringify(vod));
       if (a === 'get_vod_info') return res.end(JSON.stringify({ info: { plot: 'The provider plot.', cast: 'Provider Cast', genre: 'Drama', duration_secs: 5400, movie_image: '' } }));
@@ -168,7 +181,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
     if (/^\/tmdb\/(trending\/tv\/week|tv\/(popular|top_rated|on_the_air)|discover\/tv)$/.test(u.pathname)) return res.end(JSON.stringify({ page: 1, total_pages: 1, results: TV }));
     if (u.pathname.startsWith('/tmdb/')) { res.statusCode = 404; return res.end('{}'); }
     if (u.pathname === '/xmltv.php') {
-      // 30-minute programmes, from 2h ago to 48h ahead, timestamps written with a +0100 offset
+      // 30-minute programmes, from 6h ago to 44h ahead, timestamps written with a +0100 offset
       const pad = (n) => String(n).padStart(2, '0');
       const fmt = (ms) => { const d = new Date(ms + 3600000); return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())} +0100`; };
       if (rich) {
@@ -186,7 +199,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
         res.setHeader('Content-Type', 'application/xml');
         return res.end(y + '</tv>');
       }
-      const base = Math.floor(Date.now() / 1800000) * 1800000 - 4 * 1800000;
+      const base = Math.floor(Date.now() / 1800000) * 1800000 - 12 * 1800000;   // from 6h ago: catch-up channels keep the past
       let x = '<?xml version="1.0"?>\n<tv><channel id="test.one"><display-name>One</display-name></channel>\n';
       for (let i = 0; i < 100; i++) {
         const s = base + i * 1800000;
@@ -195,6 +208,21 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
       }
       res.setHeader('Content-Type', 'application/xml');
       return res.end(x + '</tv>');
+    }
+    // Catch-up: /timeshift/u/p/<minutes>/<YYYY-MM-DD:HH-MM>/<id>.ts, a short clip (not real time). The tests read
+    // srv.timeshift to check what was asked for; srv.archiveSeconds caps how much the "archive" holds per request.
+    const ts = /^\/timeshift\/u\/p\/(\d+)\/(\d{4}-\d\d-\d\d:\d\d-\d\d)\/(\d+)\.ts$/.exec(u.pathname);
+    if (ts) {
+      srv.timeshift.push({ minutes: +ts[1], start: ts[2], id: ts[3] });
+      if (!archived(ts[3])) { res.statusCode = 404; return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+      if (srv.busy) return res.end();   // at the connection limit: an empty answer, as real providers do
+      const secs = Math.min(+ts[1] * 60, srv.archiveSeconds);
+      const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=25:duration=${secs}`, '-f', 'lavfi', '-i', `sine=frequency=660:duration=${secs}`,
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'], { windowsHide: true });
+      p.stdout.pipe(res);
+      res.on('close', () => p.kill());
+      return;
     }
     if (u.pathname.startsWith('/live/u/p/')) {
       res.writeHead(200, { 'Content-Type': 'video/mp2t' });
@@ -212,6 +240,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
     1: [{ id: '501', episode_num: 1, title: 'Pilot', season: 1, container_extension: 'mp4', info: { duration: '00:00:02', air_date: '2021-01-05' } }, { id: '502', episode_num: 2, title: 'Orbit', season: 1, container_extension: 'mp4', info: { air_date: '2021-01-12' } }],
     2: [{ id: '601', episode_num: 1, title: 'Return', season: 2, container_extension: 'mkv' }] };
   srv.vod = vod; srv.releases = releases; srv.hits = hits; srv.ranges = ranges;
+  srv.tz = 'America/New_York'; srv.timeshift = []; srv.archiveSeconds = 8;
   return new Promise((r) => srv.listen(port, '127.0.0.1', () => r(srv)));
 }
 
