@@ -1,8 +1,9 @@
 'use strict';
 // Connects a custom domain to the PulseTV web app on Firebase Hosting (run by the
-// "Connect custom domain" workflow, or locally with an access token):
+// "Connect custom domain" workflow, or locally):
 //
-//   ACCESS_TOKEN=... PROJECT=<firebase project> DOMAIN=example.com [WWW=1] node scripts/firebase-domain.js
+//   SERVICE_ACCOUNT_JSON="$(cat key.json)" PROJECT=<firebase project> DOMAIN=example.com [WWW=1] node scripts/firebase-domain.js
+//   (or ACCESS_TOKEN=<an OAuth access token> in place of SERVICE_ACCOUNT_JSON)
 //
 //   1. adds DOMAIN to the project's default Hosting site (and www.DOMAIN as a redirect to it)
 //   2. adds them to Firebase Authentication's authorized domains, so Google sign-in works there
@@ -11,17 +12,36 @@
 // Safe to run again: existing domains are left as they are, so a second run just reports progress
 // (ownership check, then the TLS certificate, which Firebase issues once DNS points at it).
 const fs = require('fs');
+const crypto = require('crypto');
 
-const TOKEN = process.env.ACCESS_TOKEN;
+let TOKEN = process.env.ACCESS_TOKEN;
 const PROJECT = process.env.PROJECT;
 const DOMAIN = String(process.env.DOMAIN || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 const WWW = process.env.WWW !== '0' && !DOMAIN.startsWith('www.');
 const HOSTING = process.env.HOSTING_API || 'https://firebasehosting.googleapis.com/v1beta1';   // overridable for tests
 const IDT = process.env.IDENTITY_ADMIN_API || 'https://identitytoolkit.googleapis.com/admin/v2';
 
-if (!TOKEN || !PROJECT || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(DOMAIN)) {
-  console.error('Set ACCESS_TOKEN, PROJECT and DOMAIN (a bare host name such as example.com)');
+if ((!TOKEN && !process.env.SERVICE_ACCOUNT_JSON) || !PROJECT || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(DOMAIN)) {
+  console.error('Set SERVICE_ACCOUNT_JSON (or ACCESS_TOKEN), PROJECT and DOMAIN (a bare host name such as example.com)');
   process.exit(1);
+}
+
+// An access token straight from the service-account key (OAuth JWT bearer grant). Unlike token
+// minting through IAM Credentials, this needs no extra API enabled on the project.
+async function tokenFromKey(json) {
+  const key = JSON.parse(json);
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const aud = key.token_uri || 'https://oauth2.googleapis.com/token';
+  const head = b64({ alg: 'RS256', typ: 'JWT', kid: key.private_key_id });
+  const claims = b64({ iss: key.client_email, aud, iat: now, exp: now + 3600,
+    scope: 'https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/firebase' });
+  const sig = crypto.createSign('RSA-SHA256').update(`${head}.${claims}`).sign(key.private_key).toString('base64url');
+  const r = await fetch(aud, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claims}.${sig}` }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(`service account sign-in failed: HTTP ${r.status} ${j.error_description || j.error || ''}`);
+  return j.access_token;
 }
 
 async function api(method, url, body) {
@@ -88,6 +108,7 @@ function records(cd) {
 }
 
 (async () => {
+  if (!TOKEN) TOKEN = await tokenFromKey(process.env.SERVICE_ACCOUNT_JSON);
   const site = await defaultSite();
   const status = { project: PROJECT, site, domains: [] };
   const names = WWW ? [DOMAIN, `www.${DOMAIN}`] : [DOMAIN];
