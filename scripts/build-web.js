@@ -4,6 +4,8 @@ require('../server/env');   // PULSETV_* settings (LUXXETV_* still accepted)
 //   - the same UI as the server's own page (public/), switched to cloud mode
 //   - hls.js under /vendor
 //   - the server installer + update feed under /downloads/server (from dist/ or PULSETV_INSTALLER_DIR)
+//   - the Android TV app + its update feed under /downloads/android (from dist-android/ or PULSETV_ANDROID_DIR,
+//     made by scripts/android-feed.js); PulseTV-AndroidTV.apk is the newest one under a fixed name (<site>/tv)
 //   - version.json (shown by the deploy workflows' smoke test)
 const fs = require('fs');
 const path = require('path');
@@ -12,6 +14,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const OUT = path.resolve(process.env.PULSETV_WEB_OUT || path.join(ROOT, 'dist-web'));
 const INSTALLERS = path.resolve(process.env.PULSETV_INSTALLER_DIR || path.join(ROOT, 'dist'));
+const ANDROID = path.resolve(process.env.PULSETV_ANDROID_DIR || path.join(ROOT, 'dist-android'));
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 let commit = process.env.GITHUB_SHA || '';
@@ -42,9 +45,27 @@ if (fs.existsSync(yml)) {
   throw new Error(`No installer found in ${INSTALLERS} (run npm run dist first)`);
 }
 
+// Android TV app + its update feed (read by the app itself, see android/.../AppUpdater.kt).
+let tvApp = null;
+const feed = path.join(ANDROID, 'latest.json');
+if (fs.existsSync(feed)) {
+  const f = JSON.parse(fs.readFileSync(feed, 'utf8'));
+  const apk = path.join(ANDROID, String(f.file || ''));
+  if (!f.file || path.basename(f.file) !== f.file || !fs.existsSync(apk)) throw new Error(`android latest.json points at ${f.file}, which is not in ${ANDROID}`);
+  if (!Number.isInteger(f.versionCode) || !/^[0-9a-f]{64}$/.test(f.sha256 || '')) throw new Error('android latest.json needs versionCode and sha256');
+  const out = path.join(OUT, 'downloads', 'android');
+  fs.mkdirSync(out, { recursive: true });
+  fs.copyFileSync(apk, path.join(out, f.file));
+  fs.copyFileSync(apk, path.join(out, 'PulseTV-AndroidTV.apk'));
+  fs.copyFileSync(feed, path.join(out, 'latest.json'));
+  tvApp = { versionName: f.versionName, versionCode: f.versionCode, file: f.file, bytes: f.bytes };
+} else if (process.env.PULSETV_REQUIRE_ANDROID) {
+  throw new Error(`No Android TV app found in ${ANDROID} (run scripts/android-feed.js first)`);
+}
+
 const info = {
   version: pkg.version, commit: commit.slice(0, 7), buildDate: new Date().toISOString(),
-  environment: process.env.PULSETV_ENV || 'Development', installer,
+  environment: process.env.PULSETV_ENV || 'Development', installer, tvApp,
 };
 fs.writeFileSync(path.join(OUT, 'version.json'), JSON.stringify(info, null, 2) + '\n');
 console.log(`web app built in ${path.relative(ROOT, OUT) || OUT}`, info);

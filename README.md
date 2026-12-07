@@ -6,6 +6,7 @@ Your own DVR for Xtream Codes (or M3U) IPTV, in two parts:
 |---|---|---|
 | **PulseTV Server** | Records, downloads, converts and serves the media (ffmpeg); keeps a secure tunnel open so you can reach it from anywhere; **updates itself** from the installer published on the website | A Windows PC (installer, tray app) or any Linux/macOS box (`npm run serve`) |
 | **PulseTV web app** | The whole UI: guide, live TV, recordings, movies & shows, downloads, settings, remote access, updates. Controls the server from any browser, phone or Tesla | **Firebase Hosting** (with Firebase Auth + a Firestore directory), next to the server installer and its update feed |
+| **PulseTV for Android TV** | The web app full screen on a TV, driven with the remote; signs in with only a pairing code; **picks up every web app release by itself** and updates its own APK from the website | Android TV / Google TV / Fire TV (`android/`, install from `<website>/tv`) |
 
 ```
  phone / Tesla / laptop                     Firebase (Google Cloud)
@@ -53,6 +54,7 @@ The server checks every minute that its public address still reaches it and rest
 **Security model.** Through a tunnel, nothing works without a session from a paired account (or the web password, if you set one). Sessions are opened through Firestore *grants* that only your account can write and only that server can read, so your Firebase sign-in token is never sent to a server and a rogue server can't reuse it against yours. Provider credentials stay on the server. Details: `server/remote.js`, `firebase/firestore.rules`.
 
 ## Updates
+- The **Android TV app** loads the web app live, reloads it after a release once nothing is playing, and installs newer APKs from `<website>/downloads/android/latest.json`. Details: **[docs/ANDROID_TV.md](docs/ANDROID_TV.md)**.
 - The **Windows server** checks `<website>/downloads/server/latest.yml` every 4 hours, downloads a newer installer in the background and installs it silently **when nothing is recording, about to record (15 min), playing, or shrinking a file**. It restarts on its own. Admins see the status under Settings → updates and can *install now* or turn automatic installs off.
 - A **headless server** (`npm run serve`) reports new versions in the same place with a download link.
 - The installer on the website is built by the *Release PulseTV* workflow for that site, so installed servers always update from the site they were downloaded from.
@@ -114,7 +116,8 @@ npm start             # Windows server app (Electron tray) in development
 npm run serve         # headless server (PULSETV_DATA, PORT, PULSETV_WEBSITE)
 npm test              # end-to-end: recording/playback + remote access (mock Xtream, TMDB, Firebase)
 npm run test:ui       # builds the web app and drives it in Chromium (needs Playwright)
-npm run build:web     # web app for Firebase Hosting -> dist-web/
+npm run build:web     # web app for Firebase Hosting -> dist-web/ (+ dist-android/ if present)
+cd android && ./gradlew testDebugUnitTest assembleDebug   # Android TV app (JDK 17 + Android SDK), see docs/ANDROID_TV.md
 npm run dist          # Windows installer + update feed -> dist/ (set PULSETV_WEBSITE first)
 cd firebase && npm ci && npm run test:rules   # Firestore security rules on the emulator (needs Java)
 ```
@@ -130,7 +133,7 @@ The web app is a PWA: on the Firebase address (https) use **Settings → install
 - Tesla only plays video while parked. Pick a lower *Live stream quality* (480p/720p) on cellular.
 
 ## Version
-The server's version, git commit, environment (Production for released builds) and build date are shown in **Settings → About**; the web app's own build is in `/version.json`. `npm run dist` stamps the commit, build date, environment and website into the installer.
+The server's version, git commit, environment (Production for released builds) and build date are shown in **Settings → About**, with the web app's version (from `/version.json`) and, on a TV, the Android TV app's version. The TV app has its own version in `android/version.properties`. `npm run dist` stamps the commit, build date, environment and website into the installer.
 
 ## Brand
 The logo is a flat hairline TV on the wall showing a program guide (teal = on now), with **PulseTV** set in Inter: *Pulse* light, *TV* semibold. Every version lives in `assets/brand/` (SVG sources, PNGs in `assets/brand/png/`):

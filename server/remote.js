@@ -251,7 +251,7 @@ class Remote {
       this.save();
       await this._clearPairing();
       this.failures.delete(ip);
-      this.log(`paired ${info.email || uid} as ${m.role}`);
+      this.log(`paired ${info.email || info.name || uid} as ${m.role}`);
       await this.sync();
       return { member: { ...m }, ...this.issue(uid) };
     } catch (e) { if (e.status === 401) this.fail(ip, f); throw e; }

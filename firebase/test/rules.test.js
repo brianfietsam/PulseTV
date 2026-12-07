@@ -47,7 +47,7 @@ const MIN = 60000;
   await denied(alice.doc('pairing/ALICE234').set({ ...code(15 * MIN), serverId: 'alice' }), 'a person cannot publish codes');
   await allowed(alice.doc('pairing/ABCD2345').get(), 'a signed-in person reads a valid code');
   await denied(nobody.doc('pairing/ABCD2345').get(), 'signed-out visitors cannot read codes');
-  await denied(T.doc('pairing/ABCD2345').get(), 'servers cannot read codes');
+  await allowed(anon('tv1').doc('pairing/ABCD2345').get(), 'a TV signed in with only a code (anonymous) reads a valid code');
   await denied(alice.collection('pairing').get(), 'codes cannot be listed');
   await env.withSecurityRulesDisabled((c) => c.firestore().doc('pairing/OLDCODE2').set(code(-MIN)));
   await denied(alice.doc('pairing/OLDCODE2').get(), 'expired code unreadable');
@@ -68,6 +68,22 @@ const MIN = 60000;
   await denied(alice.doc('users/alice/grants/srvA').set(grant(60 * MIN)), 'grants are short-lived');
   await denied(alice.doc('users/alice/grants/srvA').set({ ...grant(), role: 'admin' }), 'grants cannot carry extra fields');
   await denied(S.collection('users/alice/grants').get(), 'grants cannot be listed');
+
+  // ---- a TV paired with only a code (anonymous account) ----
+  const tv = anon('tv1');
+  await allowed(tv.doc('users/tv1').set({ servers: ['srvA'], email: '' }), 'a TV keeps its own server list');
+  await allowed(tv.doc('users/tv1/grants/srvA').set({ ...grant(), email: '', name: 'Living room TV' }), 'a TV writes a grant for a server');
+  await allowed(S.doc('users/tv1/grants/srvA').get(), 'that server reads the TV grant');
+  await denied(T.doc('users/tv1/grants/srvA').get(), 'another server cannot read the TV grant');
+  await denied(tv.doc('users/alice/grants/srvA').set(grant()), "a TV cannot forge someone's grant");
+  await denied(tv.doc('users/alice').get(), "a TV cannot read someone's account");
+  await denied(tv.doc('users/tv1/grants/tv1').set(grant()), 'a grant cannot name its own account as the server');
+  await denied(tv.doc('servers/srvA').get(), 'a TV that the server does not list cannot read its entry');
+  await allowed(S.doc('servers/srvA').set(serverDoc({ members: ['alice', 'tv1'] })), 'the server lists the TV after pairing');
+  await allowed(tv.doc('servers/srvA').get(), 'a paired TV reads the entry');
+  await denied(tv.doc('servers/srvA').set(serverDoc({ url: 'https://evil.example' })), 'a TV cannot change the server entry');
+  await denied(tv.doc('pairing/TVCODE23').set({ ...code(15 * MIN), serverId: 'srvA' }), 'a TV cannot publish codes for a server');
+  await denied(tv.collection('pairing').get(), 'a TV cannot list codes');
 
   await env.cleanup();
   console.log(process.exitCode ? 'FAILED' : 'ALL PASSED');

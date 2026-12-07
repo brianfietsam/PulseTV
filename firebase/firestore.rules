@@ -2,19 +2,23 @@ rules_version = '2';
 // PulseTV cloud directory. See server/remote.js for the full design.
 //  - A server signs in anonymously; its uid is its server id. Only it writes servers/{id} and its pairing codes.
 //  - People sign in with Google or email. Only they write their own users/{uid} documents and grants.
+//  - A TV (the Android TV app) may instead sign in anonymously and pair with only a pairing code. It is
+//    then a "client" like a person: it can only reach a server after that server accepted the code.
 //  - The server decides who may control it (members list kept on the server); this directory only
 //    helps the web app find the server's current tunnel address.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function isAnon() { return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous'; }
-    function isPerson() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isServer(id) { return isAnon() && request.auth.uid == id; }
+    // Anyone who controls a server through the web app: a person, or a TV paired with a code.
+    // Being a client grants nothing by itself: the server keeps the member list and checks every grant.
+    function isClient() { return signedIn(); }
     function smallString(v, max) { return v is string && v.size() <= max; }
 
     match /servers/{serverId} {
       // A person reads a server's entry only while that server lists them as a member.
-      allow get: if isServer(serverId) || (isPerson() && request.auth.uid in resource.data.members);
+      allow get: if isServer(serverId) || (isClient() && request.auth.uid in resource.data.members);
       allow list: if false;
       allow create, update: if isServer(serverId)
         && request.resource.data.keys().hasOnly(['name', 'url', 'version', 'commit', 'platform', 'lastSeen', 'online', 'members', 'tunnel', 'recording', 'updateAvailable'])
@@ -28,7 +32,7 @@ service cloud.firestore {
 
     match /pairing/{code} {
       // Codes are 8 random characters and expire after 15 minutes; they can be read one at a time but never listed.
-      allow get: if isPerson() && resource.data.expiresAt > request.time;
+      allow get: if isClient() && resource.data.expiresAt > request.time;
       allow list: if false;
       allow create, update: if isAnon()
         && code.matches('^[A-Z0-9]{8}$')
@@ -41,19 +45,20 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow get, create, update, delete: if isPerson() && request.auth.uid == uid;
+      allow get, create, update, delete: if isClient() && request.auth.uid == uid;
       allow list: if false;
 
       // "uid asks serverId for a session now": written by the person, read by that server only.
       match /grants/{serverId} {
-        allow get: if (isPerson() && request.auth.uid == uid) || isServer(serverId);
+        allow get: if (isClient() && request.auth.uid == uid) || isServer(serverId);
         allow list: if false;
-        allow create, update: if isPerson() && request.auth.uid == uid
+        allow create, update: if isClient() && request.auth.uid == uid
+          && serverId != uid
           && request.resource.data.keys().hasOnly(['nonce', 'expiresAt', 'email', 'name'])
           && smallString(request.resource.data.nonce, 100)
           && request.resource.data.expiresAt is timestamp
           && request.resource.data.expiresAt < request.time + duration.value(10, 'm');
-        allow delete: if isPerson() && request.auth.uid == uid;
+        allow delete: if isClient() && request.auth.uid == uid;
       }
     }
   }

@@ -8,3 +8,10 @@ build-info.json
 firebase-debug.log
 firestore-debug.log
 .cache/
+dist-android/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore

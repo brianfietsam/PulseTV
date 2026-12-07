@@ -32,25 +32,25 @@ function startMockFirebase(port = 0) {
   // returns true when allowed; mirrors firebase/firestore.rules
   function allowed(op, p, who, incoming) {
     if (!who) return false;
-    const anon = who.provider === 'anonymous', pers = !anon, uid = who.uid;
+    const anon = who.provider === 'anonymous', client = true, uid = who.uid;   // client: a person or a TV paired with a code
     const seg = p.split('/');
     const cur = data(p);
     const next = incoming ? Object.fromEntries(Object.entries(incoming).map(([k, v]) => [k, val(v)])) : null;
     if (seg[0] === 'servers' && seg.length === 2) {
-      if (op === 'get') return (anon && uid === seg[1]) || (pers && !!cur && (cur.members || []).includes(uid));
+      if (op === 'get') return (anon && uid === seg[1]) || (client && !!cur && (cur.members || []).includes(uid));
       if (op === 'write') return anon && uid === seg[1] && Array.isArray(next.members) && typeof next.lastSeen === 'number' && (next.url === '' || /^https?:\/\//.test(next.url));
       if (op === 'delete') return anon && uid === seg[1];
     }
     if (seg[0] === 'pairing' && seg.length === 2) {
-      if (op === 'get') return pers && !!cur && cur.expiresAt > Date.now();
+      if (op === 'get') return client && !!cur && cur.expiresAt > Date.now();
       if (op === 'write') return anon && /^[A-Z0-9]{8}$/.test(seg[1]) && next.serverId === uid && next.expiresAt < Date.now() + 30 * 60000 && (!cur || cur.serverId === uid);
       if (op === 'delete') return anon && !!cur && cur.serverId === uid;
     }
-    if (seg[0] === 'users' && seg.length === 2) return pers && uid === seg[1];
+    if (seg[0] === 'users' && seg.length === 2) return client && uid === seg[1];
     if (seg[0] === 'users' && seg[2] === 'grants' && seg.length === 4) {
-      if (op === 'get') return (pers && uid === seg[1]) || (anon && uid === seg[3]);
-      if (op === 'write') return pers && uid === seg[1] && typeof next.nonce === 'string' && next.expiresAt < Date.now() + 10 * 60000;
-      if (op === 'delete') return pers && uid === seg[1];
+      if (op === 'get') return (client && uid === seg[1]) || (anon && uid === seg[3]);
+      if (op === 'write') return client && uid === seg[1] && seg[3] !== uid && typeof next.nonce === 'string' && next.expiresAt < Date.now() + 10 * 60000;
+      if (op === 'delete') return client && uid === seg[1];
     }
     return false;
   }
@@ -114,7 +114,7 @@ function startMockFirebase(port = 0) {
 
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => {
     const base = `http://127.0.0.1:${server.address().port}`;
-    resolve({ base, projectId: PROJECT, docs, data, state, personToken: person, close: () => server.close() });
+    resolve({ base, projectId: PROJECT, docs, data, state, personToken: person, deviceToken: anonToken, close: () => server.close() });
   }));
 }
 

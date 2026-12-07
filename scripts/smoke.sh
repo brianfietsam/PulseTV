@@ -18,5 +18,20 @@ grep -q "^version: $VERSION" <<<"$feed" || fail "update feed does not offer $VER
 exe=$(sed -n 's/^path: *//p' <<<"$feed" | tr -d "'\"")
 code=$(curl -s -o /dev/null -w '%{http_code}' -I "$SITE/downloads/server/$exe")
 [ "$code" = "200" ] || fail "installer $exe not downloadable (HTTP $code)"
-for f in app.js remote.js cloud-core.js vendor/hls.min.js sw.js manifest.webmanifest; do get "/$f" >/dev/null || fail "/$f missing"; done
+# Android TV app (published only when the release had the signing secrets)
+if grep -q '"tvApp": {' <<<"$info"; then
+  tvfeed=$(get /downloads/android/latest.json) || fail "Android TV update feed latest.json missing"
+  apk=$(sed -n 's/.*"file": *"\([^"]*\)".*/\1/p' <<<"$tvfeed")
+  [ -n "$apk" ] || fail "Android TV update feed names no APK"
+  for f in "$apk" PulseTV-AndroidTV.apk; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -I "$SITE/downloads/android/$f")
+    [ "$code" = "200" ] || fail "Android TV app $f not downloadable (HTTP $code)"
+  done
+  short=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$SITE/tv")
+  [[ "$short" =~ ^30[1278]\ .*/downloads/android/PulseTV-AndroidTV\.apk$ ]] || fail "$SITE/tv does not lead to the TV app ($short)"
+  echo "Android TV app: $apk, feed and $SITE/tv OK"
+else
+  echo "Android TV app not part of this release"
+fi
+for f in app.js remote.js cloud-core.js tv.js vendor/hls.min.js sw.js manifest.webmanifest; do get "/$f" >/dev/null || fail "/$f missing"; done
 echo "Smoke test passed: $SITE serves PulseTV $VERSION ($COMMIT), installer $exe"

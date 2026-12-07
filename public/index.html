@@ -465,6 +465,10 @@
       <h2 class="display">sign in</h2>
       <p class="muted">Sign in to reach your PulseTV server from anywhere.</p>
       <button type="button" id="clGoogle" class="solid">continue with Google</button>
+      <div id="clTv" hidden>
+        <button type="button" id="clDevice" class="solid">use a pairing code</button>
+        <p class="muted">No account needed on this TV: make a pairing code on the PC (settings → remote access → <i>Generate Pairing Code</i>) and enter it next. Or sign in with your PulseTV email below.</p>
+      </div>
       <form id="clEmailForm">
         <input id="clEmail" type="email" placeholder="email" autocomplete="email" aria-label="Email">
         <input id="clPw" type="password" placeholder="password" autocomplete="current-password" aria-label="Password">
@@ -506,6 +510,7 @@
 <script src="/vendor/hls.min.js"></script>
 <script src="mode.js"></script>
 <script src="cloud-core.js"></script>
+<script src="tv.js"></script>
 <script src="remote.js"></script>
 <script src="app.js"></script>
 <script src="vod.js"></script>

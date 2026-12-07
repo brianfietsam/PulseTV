@@ -51,8 +51,12 @@ const Remote = (() => {
     return fb;
   }
 
+  // A TV signed in with only a pairing code is an anonymous Firebase account: the server lists it by device name.
+  const tvMode = () => typeof TvMode !== 'undefined' && TvMode.on;
+  const who = (u) => (u.isAnonymous ? `this TV (${tvMode() ? TvMode.deviceName() : 'no account'})` : u.email || u.displayName || 'signed in');
+
   function makeCore(user) {
-    R.user = { uid: user.uid, email: user.email || '', name: user.displayName || '' };
+    R.user = { uid: user.uid, email: user.email || '', name: user.displayName || (user.isAnonymous && tvMode() ? TvMode.deviceName() : ''), anonymous: !!user.isAnonymous };
     R.core = PulseCloud.create({
       projectId: fb.conf.projectId, user: R.user, idToken: () => user.getIdToken(),
       firestoreBase: window.PULSE_FIRESTORE_BASE,
@@ -157,6 +161,15 @@ const Remote = (() => {
     try { await loadFirebase(); } catch (e) { screen('clSignin'); msg(e.message); return new Promise(() => {}); }
     const { auth, A } = fb;
     const done = new Promise((r) => { resolveReady = r; });
+    // Google refuses to sign in inside an app's WebView, so the TV app offers a pairing code instead.
+    if (tvMode()) {
+      q('#clGoogle').hidden = true;
+      q('#clTv').hidden = false;
+      q('#clDevice').onclick = async () => {
+        msg('Getting ready…', true);
+        try { await A.signInAnonymously(auth); } catch (e) { msg(nice(e)); }
+      };
+    }
     q('#clGoogle').onclick = async () => {
       msg('');
       const provider = new A.GoogleAuthProvider();
@@ -187,7 +200,7 @@ const Remote = (() => {
     A.onAuthStateChanged(auth, async (user) => {
       if (!user) { R.user = null; screen('clSignin'); return; }
       makeCore(user);
-      q('#clWho').textContent = user.email || user.displayName || 'signed in';
+      q('#clWho').textContent = who(user);
       const was = first; first = false;
       if (!resolveReady && !was) return;          // already in the app (token refresh)
       await showServers(true);
@@ -202,6 +215,7 @@ const Remote = (() => {
       'auth/email-already-in-use': 'That email already has an account: sign in instead', 'auth/weak-password': 'Use a password with at least 6 characters',
       'auth/invalid-email': 'That email address is not valid', 'auth/network-request-failed': 'No internet connection', 'auth/too-many-requests': 'Too many attempts, wait a moment',
       'auth/operation-not-allowed': 'This sign-in method is turned off for this site (Firebase console → Authentication)',
+      'auth/admin-restricted-operation': 'Signing in with only a pairing code is turned off for this site (Firebase console → Authentication → Anonymous)',
       'auth/unauthorized-domain': 'This address is not authorised for sign-in (Firebase console → Authentication → Settings → Authorised domains)',
     })[c] || (e && e.message) || String(e);
   };
@@ -211,7 +225,8 @@ const Remote = (() => {
     if (!box) return;
     box.hidden = !cloud;
     if (!cloud) return;
-    q('#acWho').textContent = `Signed in as ${R.user ? R.user.email || R.user.name || R.user.uid : '?'}`;
+    q('#acWho').textContent = R.user && R.user.anonymous ? `Signed in as ${who({ isAnonymous: true })}, with a pairing code`
+      : `Signed in as ${R.user ? R.user.email || R.user.name || R.user.uid : '?'}`;
     q('#acServer').textContent = R.server ? `Server: ${R.server.name} (${R.role || 'member'}) · ${R.server.url}` : '';
   }
 
@@ -244,6 +259,7 @@ const Remote = (() => {
   R.switchServer = () => { if (!cloud) return; R.token = ''; store.set('server', null); location.reload(); };
   R.signOut = async () => {
     if (!cloud || !fb) return;
+    if (R.user && R.user.anonymous && !confirm('Sign out this TV? It will need a new pairing code from the PC to connect again.')) return;
     for (const k of Object.keys(localStorage)) if (k.startsWith('ltv.sess.') || k === 'ltv.server') localStorage.removeItem(k);
     await fb.A.signOut(fb.auth).catch(() => {});
     location.reload();

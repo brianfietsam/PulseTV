@@ -18,10 +18,14 @@ const freePort = () => new Promise((r) => { const s = net.createServer().listen(
 const WEB = path.join(__dirname, '..', 'dist-web');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.yml': 'text/yaml' };
 
-// Stand-in for the gstatic Firebase SDK modules: a signed-in-on-click Google account.
+// Stand-in for the gstatic Firebase SDK modules: a signed-in-on-click Google account, or an anonymous TV.
 const FAKE_APP = 'export function initializeApp(c) { return { options: c }; }';
-const FAKE_AUTH = (token) => `
-const mk = () => ({ uid: 'dave', email: 'dave@example.com', displayName: 'Dave', getIdToken: async () => ${JSON.stringify(token)} });
+const FAKE_AUTH = (token, tv = { uid: 'tv1', token: '' }) => `
+const people = {
+  person: () => ({ uid: 'dave', email: 'dave@example.com', displayName: 'Dave', isAnonymous: false, getIdToken: async () => ${JSON.stringify(token)} }),
+  tv: () => ({ uid: ${JSON.stringify(tv.uid)}, email: null, displayName: null, isAnonymous: true, getIdToken: async () => ${JSON.stringify(tv.token)} }),
+};
+const mk = () => people[sessionStorage.getItem('fake-user') === 'tv' ? 'tv' : 'person']();
 let user = sessionStorage.getItem('fake-user') ? mk() : null; const subs = [];   // persists like real Firebase Auth
 const fire = () => subs.forEach((f) => f(user));
 export function getAuth() { return { get currentUser() { return user; } }; }
@@ -30,6 +34,7 @@ export function onAuthStateChanged(a, f) { subs.push(f); setTimeout(() => f(user
 export async function getRedirectResult() { return null; }
 export async function signInWithPopup() { user = mk(); sessionStorage.setItem('fake-user', '1'); fire(); return { user }; }
 export async function signInWithRedirect() {}
+export async function signInAnonymously() { sessionStorage.setItem('fake-user', 'tv'); user = mk(); fire(); return { user }; }
 export async function signInWithEmailAndPassword() { const e = new Error('bad'); e.code = 'auth/invalid-credential'; throw e; }
 export async function createUserWithEmailAndPassword() {}
 export async function sendPasswordResetEmail() {}
@@ -264,6 +269,101 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.click('#account .clSignOut');
   await page.waitForSelector('#clSignin:not([hidden])');
   ok(true, 'sign out returns to the sign-in screen');
+
+  // ---- TV mode: the Android TV app (WebView with window.PulseTVNative) ----
+  {
+    const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
+    const tv = await ctx.newPage();
+    tv.on('console', (m) => { if (m.type() === 'error') errors.push('[tv] ' + m.text()); });
+    tv.on('pageerror', (e) => errors.push('[tv] ' + e.message));
+    tv.on('dialog', (d) => d.accept());
+    await tv.addInitScript((b) => {
+      window.PULSE_FIRESTORE_BASE = b;
+      window.__playing = [];
+      window.PulseTVNative = { deviceName: () => 'Living Room TV', appVersion: () => '1.0.0', setPlaying: (p) => window.__playing.push(p) };
+    }, fb.base);
+    const tvTok = fb.deviceToken('tv1');
+    await tv.route('https://www.gstatic.com/firebasejs/**', (route) => {
+      const body = route.request().url().endsWith('firebase-auth.js') ? FAKE_AUTH(tok, { uid: 'tv1', token: tvTok }) : FAKE_APP;
+      route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
+    });
+    await tv.route(`${pub}/**`, (route) => route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': '198.51.100.9' } }));
+    const tvPair = await (await fetch(`http://127.0.0.1:${port}/api/remote/pairing`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"role":"viewer"}' })).json();
+
+    await tv.goto(siteUrl + '/');
+    await tv.waitForSelector('#clSignin:not([hidden])');
+    ok(await tv.evaluate(() => document.documentElement.classList.contains('tv')), 'TV app: the web app switches to TV mode');
+    ok(await tv.isHidden('#clGoogle') && await tv.isVisible('#clDevice'), 'TV app: Google sign-in (blocked in WebViews) replaced by a pairing code');
+    const focused = await tv.waitForFunction(() => document.activeElement && document.activeElement.id === 'clDevice', null, { timeout: 5000 }).then(() => true).catch(() => false);
+    ok(focused, 'TV app: the remote has focus on the sign-in screen without a pointer');
+    await tv.keyboard.press('Enter');
+    await tv.waitForSelector('#clPair:not([hidden])');
+    await tv.keyboard.type(tvPair.code);
+    await tv.keyboard.press('Enter');
+    await tv.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
+    const m = app.remote.members().find((x) => x.uid === 'tv1');
+    ok(m && m.name === 'Living Room TV' && m.role === 'viewer', `TV app: paired with only a code, listed by the TV's name (${m ? m.name + ', ' + m.role : 'missing'})`);
+
+    // D-pad: from the search box down into the guide, left to the channel name, Enter plays.
+    await tv.focus('#gq');
+    await tv.keyboard.type('test');
+    await tv.waitForFunction(() => /Test Pattern HD/.test(document.querySelector('#rows').textContent), null, { timeout: 30000 });
+    let at = '';
+    for (let i = 0; i < 8 && !/chan|prog/.test(at); i++) { await tv.keyboard.press('ArrowDown'); at = await tv.evaluate(() => document.activeElement.className); }
+    for (let i = 0; i < 6 && !/\bchan\b/.test(at); i++) { await tv.keyboard.press('ArrowLeft'); at = await tv.evaluate(() => document.activeElement.className); }
+    ok(/\bchan\b/.test(at), `TV app: arrow keys move focus into the guide to a channel (${at})`);
+    await tv.keyboard.press('Enter');
+    await tv.waitForSelector('#stage:not([hidden])');
+    const played = await tv.waitForFunction(() => window.__playing.includes(true), null, { timeout: 45000 }).then(() => true).catch(() => false);
+    ok(played, 'TV app: the channel plays and the app is told (screen stays on, updates wait)');
+    ok(await tv.evaluate(() => TvMode.back()) === true && await tv.isHidden('#stage'), 'TV app: Back closes the player');
+    await tv.waitForFunction(() => window.__playing[window.__playing.length - 1] === false, null, { timeout: 10000 }).catch(() => {});
+    ok(await tv.evaluate(() => window.__playing[window.__playing.length - 1]) === false, 'TV app: the app is told playback stopped');
+    await tv.click('#pivot [data-view="settings"]');
+    ok(await tv.evaluate(() => TvMode.back()) === true && await tv.evaluate(() => document.querySelector('#pivot [data-view="guide"]').classList.contains('on')), 'TV app: Back from another page returns to the guide');
+    ok(await tv.evaluate(() => TvMode.back()) === false, 'TV app: Back on the guide lets the app exit');
+
+    await tv.click('#pivot [data-view="settings"]');
+    const aboutTv = await tv.waitForFunction(() => /Android TV app: 1\.0\.0/.test(document.querySelector('#about').textContent), null, { timeout: 10000 }).then(() => true).catch(() => false);
+    ok(aboutTv, 'TV app: settings → about shows the TV app version');
+    ok(/this TV \(Living Room TV\), with a pairing code/.test(await tv.textContent('#acWho')), 'TV app: account panel says the TV is paired with a code');
+
+    // Movies home (Netflix-style rows): from the featured title down into a row of posters, along it, open one, Back.
+    await tv.click('#pivot [data-view="movies"]');
+    await tv.click('#mvLists [data-list="home"]');
+    await tv.waitForSelector('#mvHome .hrow .card', { timeout: 30000 });
+    await tv.focus('#mvHome .hero .solid');
+    let inRow = false;
+    for (let i = 0; i < 4 && !inRow; i++) { await tv.keyboard.press('ArrowDown'); inRow = await tv.evaluate(() => !!document.activeElement.closest('#mvHome .strip')); }
+    ok(inRow, 'TV app: D-pad goes down from the featured title into a row of posters');
+    const lastInRow = await tv.evaluate(() => { const st = document.activeElement.closest('.strip'); st.lastElementChild.focus(); return st.lastElementChild.title; });
+    await tv.keyboard.press('ArrowRight');
+    ok(await tv.evaluate(() => document.activeElement.title) === lastInRow, 'TV app: Right at the end of a row of posters stays there');
+    await tv.evaluate(() => document.querySelector('#pivot [data-view="guide"]').focus());
+    await tv.keyboard.press('ArrowRight');
+    ok(await tv.evaluate(() => document.activeElement.dataset.view) === 'movies', 'TV app: Right moves along a line (top menu: guide → movies)');
+    await tv.evaluate(() => [...document.querySelectorAll('#mvHome .strip .card')].find((c) => c.title === 'Big Blockbuster').focus());
+    await tv.keyboard.press('Enter');
+    await tv.waitForSelector('#sheet:not([hidden]), #pinDlg:not([hidden])', { timeout: 15000 });
+    ok(await tv.evaluate(() => TvMode.back()) === true && await tv.isHidden('#sheet') && await tv.isHidden('#pinDlg'), 'TV app: OK opens a poster, Back closes it');
+    await tv.click('#pivot [data-view="guide"]');
+
+    // A web release while the TV is idle: the page reloads itself onto the new version.
+    const vfile = path.join(WEB, 'version.json');
+    const vOld = fs.readFileSync(vfile, 'utf8');
+    await tv.evaluate(() => TvMode.checkWeb());   // remembers the version it runs
+    fs.writeFileSync(vfile, JSON.stringify({ ...JSON.parse(vOld), version: '9.9.9', commit: 'f00dbab' }));
+    try {
+      const reloaded = tv.waitForEvent('load', { timeout: 15000 }).then(() => true).catch(() => false);
+      await tv.evaluate(() => TvMode.checkWeb()).catch(() => {});   // the page reloads under it
+      ok(await reloaded, 'TV app: a new web release reloads the idle app');
+      const said = await tv.waitForFunction(() => /PulseTV updated to 9\.9\.9/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 }).then(() => true).catch(() => false);
+      ok(said, 'TV app: it says it was updated');
+      await tv.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
+      ok(true, 'TV app: after the reload it reconnects to the server by itself');
+    } finally { fs.writeFileSync(vfile, vOld); }
+    await ctx.close();
+  }
 
   // ---- local mode: the server's own page (what the Windows app window shows) ----
   const lp = await browser.newPage({ viewport: { width: 1280, height: 800 } });

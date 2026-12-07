@@ -297,7 +297,8 @@ function buildRow(row, r, M, i) {
   const chan = el('div', { className: 'chan', role: 'button', tabIndex: 0, title: 'Watch ' + row.name },
     fav, row.logo ? el('img', { src: row.logo, loading: 'lazy', alt: '', onerror() { this.remove(); } }) : null, el('span', { className: 'nm', textContent: row.name }));
   chan.onclick = () => playChannel(row);
-  chan.onkeydown = (e) => { if (e.key === 'Enter' && e.target === chan) playChannel(row); };
+  // preventDefault: the player takes focus, and Enter's default action would then press its close button.
+  chan.onkeydown = (e) => { if (e.key === 'Enter' && e.target === chan) { e.preventDefault(); playChannel(row); } };
 
   const track = el('div', { className: 'track' });
   row.progs.forEach((p) => track.append(progTile(row, p, r, M)));
@@ -867,6 +868,7 @@ async function loadSettings() {
   paintAbout(sys);
 }
 const webAppLine = el('div', { className: 'muted' });
+const tvAppLine = el('div', { className: 'muted' });
 function paintAbout(sys) {
   $('#about').replaceChildren(el('h2', { textContent: 'about pulsetv' }),
     el('div', { className: 'muted', textContent: `Server: ${sys.serverName}` }),
@@ -874,11 +876,16 @@ function paintAbout(sys) {
     el('div', { className: 'muted', textContent: `Commit: ${sys.commit}` }),
     el('div', { className: 'muted', textContent: `Environment: ${sys.environment}` }),
     el('div', { className: 'muted', textContent: `Build date: ${sys.buildDate ? new Date(sys.buildDate).toLocaleDateString() : 'development build'}` }),
-    webAppLine);
+    webAppLine, tvAppLine);
   // In the web app the page comes from the website, not the PC, and is released separately from the server.
   if (Remote.cloud && !webAppLine.textContent) {
     fetch('/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((v) => {
       if (v && v.version) webAppLine.textContent = `Web app: ${v.version} (${v.commit || '?'}, ${v.buildDate ? new Date(v.buildDate).toLocaleDateString() : '?'})`;
+      // The Android TV app: what this TV runs, or where to get it.
+      const tv = v && v.tvApp;
+      const here = typeof TvMode !== 'undefined' && TvMode.native ? TvMode.appVersion() : '';
+      if (here) tvAppLine.textContent = `Android TV app: ${here}${tv && tv.versionName && tv.versionName !== here ? ` (${tv.versionName} available, installs itself)` : ''}`;
+      else if (tv && tv.versionName) tvAppLine.textContent = `Android TV app ${tv.versionName}: on the TV, open the Downloader app and enter ${location.host}/tv`;
     }).catch(() => {});
   }
 }
@@ -925,7 +932,7 @@ async function loadRemote(keepForm) {
     el('div', { className: 't' }, el('b', { textContent: m.email || m.name || m.uid }),
       el('div', { className: 'muted', textContent: `${m.role} · paired ${stamp(m.pairedAt)}${m.lastSeen ? ' · last used ' + stamp(m.lastSeen) : ''}${r.you && r.you.uid === m.uid ? ' · you' : ''}` })),
     el('button', { type: 'button', textContent: m.role === 'admin' ? 'make viewer' : 'make admin', onclick: async () => { await api('/api/remote/members/' + encodeURIComponent(m.uid), { method: 'PUT', body: { role: m.role === 'admin' ? 'viewer' : 'admin' } }); loadRemote(true); } }),
-    el('button', { type: 'button', textContent: 'remove', onclick: async () => { if (confirm(`Remove ${m.email || m.uid}? They lose access right away.`)) { await api('/api/remote/members/' + encodeURIComponent(m.uid), { method: 'DELETE' }); loadRemote(true); } } }))));
+    el('button', { type: 'button', textContent: 'remove', onclick: async () => { if (confirm(`Remove ${m.email || m.name || m.uid}? They lose access right away.`)) { await api('/api/remote/members/' + encodeURIComponent(m.uid), { method: 'DELETE' }); loadRemote(true); } } }))));
   if (!keepForm) {
     const s = r.settings;
     $('#rmTunnel').value = s.tunnel; $('#rmUrl').value = s.publicUrl || ''; $('#rmTs').value = s.tailscaleMode || 'funnel';
