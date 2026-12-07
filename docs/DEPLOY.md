@@ -70,6 +70,13 @@ dist-web/                       (scripts/build-web.js)
 firebase/firestore.rules        directory security rules
 ```
 
+## Custom domain
+1. Put the domain's DNS on Cloudflare (or any DNS host).
+2. Actions → **Connect custom domain** → *Run workflow* with the domain (e.g. `primetv.party`). It adds the domain and `www.` (a redirect) to Firebase Hosting, allows Google sign-in there, and lists the DNS records Firebase wants in the run summary.
+3. Create those records. On Cloudflare set them to **DNS only** (grey cloud): Firebase issues the HTTPS certificate itself and has to see the traffic.
+4. Run **Connect custom domain** again until every domain shows `HOST_ACTIVE` and `CERT_ACTIVE` (usually minutes, up to a day).
+5. Set the repository variable `PULSETV_WEBSITE` to `https://<domain>` and run **Release PulseTV**. Installed servers update from the old address (it serves the same files), then trust the new one and use it for pairing links. The `<project>.web.app` address keeps working.
+
 ## Code signing (recommended)
 The installer is not code-signed, so Windows SmartScreen warns on the first install ("More info → Run anyway"). Updates install silently either way. To sign the installer, add a certificate and set electron-builder's `CSC_LINK` / `CSC_KEY_PASSWORD` secrets on the installer job.
 

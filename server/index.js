@@ -125,8 +125,11 @@ async function start({ dataDir, port, shell }) {
     if (!origin) return false;
     const extra = [...(cfg.get().remote && cfg.get().remote.allowedOrigins || []), ...String(process.env.PULSETV_ALLOWED_ORIGINS || '').split(',')].map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
     if (extra.includes(origin)) return true;
-    const site = remote.website();
-    try { if (site && new URL(site).origin === origin) return true; } catch { /* bad setting */ }
+    // The website this server is linked to, and the one its build belongs to: a release built for a new
+    // custom domain must reach servers whose settings still name the old address.
+    for (const site of [remote.website(), remote.defaultWebsite()]) {
+      try { if (site && new URL(site).origin === origin) return true; } catch { /* bad setting */ }
+    }
     const pid = remote.status().projectId;
     if (pid) {
       const esc = pid.replace(/[^a-z0-9-]/gi, '');

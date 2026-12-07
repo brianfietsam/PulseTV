@@ -1,0 +1,67 @@
+name: Connect custom domain
+
+# Manual: connects a custom domain (and www.) to the PulseTV web app on Firebase Hosting, allows
+# Google sign-in there, and reports the DNS records to create. Run it again to see progress; it
+# changes nothing that is already set up. Then set the PULSETV_WEBSITE variable to https://<domain>
+# and run Release PulseTV, so installed servers trust and update from the new address.
+# Uses the same FIREBASE_PROJECT variable and FIREBASE_SERVICE_ACCOUNT secret as the release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: Domain to connect (e.g. primetv.party)
+        required: true
+      www:
+        description: Also connect www.<domain> as a redirect to it
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: domain
+  cancel-in-progress: false
+
+jobs:
+  connect:
+    name: Connect ${{ inputs.domain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/firebase
+      - name: Add domain to Hosting and sign-in
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          PROJECT: ${{ vars.FIREBASE_PROJECT }}
+          DOMAIN: ${{ inputs.domain }}
+          WWW: ${{ inputs.www && '1' || '0' }}
+        run: node scripts/firebase-domain.js
+      - name: Summary
+        if: always()
+        run: |
+          [ -f domain-status.json ] || exit 0
+          node -e '
+            const s = require("./domain-status.json");
+            const out = ["## Custom domain on " + s.site, ""];
+            for (const d of s.domains) {
+              out.push(`### ${d.domain}${d.redirectTarget ? " → " + d.redirectTarget : ""}`, `host ${d.hostState} · ownership ${d.ownershipState} · certificate ${d.certState}`, "");
+              if (d.records.length) { out.push("| action | name | type | value |", "|---|---|---|---|"); for (const r of d.records) out.push(`| ${r.action} | ${r.name} | ${r.type} | \`${r.value}\` |`); out.push(""); }
+            }
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.join("\n") + "\n");'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: domain-status
+          path: domain-status.json
+          if-no-files-found: ignore
