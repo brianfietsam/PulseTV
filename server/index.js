@@ -196,7 +196,7 @@ async function start({ dataDir, port, shell }) {
   app.get('/vendor/hls.min.js', (req, res) => res.sendFile(HLS_JS));
 
   const guard = (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: 'auth' }));
-  app.use(['/api', '/live', '/rec', '/dl', '/vodplay'], guard);
+  app.use(['/api', '/live', '/rec', '/dl', '/vodplay', '/catchup'], guard);
   app.use('/api/fs', admin);
 
   // ---- channels ----
@@ -254,7 +254,7 @@ async function start({ dataDir, port, shell }) {
     for (const it of items) {
       const progs = epg.get(d.byId.get(it.id).epgId, from, to);
       if (only && !progs.length) continue;
-      rows.push({ id: it.id, name: it.name, logo: it.logo, progs });
+      rows.push({ id: it.id, name: it.name, logo: it.logo, archive: it.archive || 0, progs });
     }
     const offset = +req.query.offset || 0, limit = Math.min(+req.query.limit || 40, 100);
     res.json({ from, to, total: rows.length, rows: rows.slice(offset, offset + limit), updated: st.updated, refreshing: st.loading });
@@ -262,9 +262,72 @@ async function start({ dataDir, port, shell }) {
   app.get('/api/guide/status', (req, res) => res.json(epg.status()));
   app.post('/api/guide/refresh', (req, res) => { epg.invalidate(); res.json(epg.ensureStarted(true)); });
 
+  // ---- catch-up: past programmes the provider keeps (Xtream tv_archive) ----
+  // Every past programme inside the channel's archive window, newest first. The provider's own list says
+  // which ones it really has; the downloaded guide fills in the rest of the window.
+  app.get('/api/catchup/:id', wrap(async (req, res) => {
+    const ch = await sources.getChannel(req.params.id);
+    if (!ch) return res.status(404).json({ error: 'Unknown channel' });
+    const w = sources.archiveWindow(ch);
+    if (!w) return res.json({ id: ch.id, name: ch.name, archive: 0, items: [] });
+    const byStart = new Map();
+    if (epg.status().ready) for (const p of epg.get(ch.epgId, w.from, w.to)) byStart.set(p.s, { title: p.t, desc: p.d, start: p.s, end: p.e, archived: null });
+    let listing = [], listingError = null;
+    try { listing = await sources.archiveListing(ch.id); } catch (e) { listingError = e.message; }
+    for (const p of listing) {
+      if (p.end <= w.from || p.start >= w.to) continue;
+      const known = byStart.get(p.start);
+      byStart.set(p.start, { title: p.title || (known && known.title) || '', desc: p.desc || (known && known.desc) || '', start: p.start, end: p.end, archived: p.archived });
+    }
+    const items = [...byStart.values()].filter((p) => p.start >= w.from - 60000 && p.start < w.to)
+      .map((p) => ({ ...p, airing: p.end > w.to })).sort((a, b) => b.start - a.start);
+    res.json({ id: ch.id, name: ch.name, archive: ch.archive, from: w.from, items, listingError });
+  }));
+
+  // Watch a stretch of the archive: converted to HLS like a movie, so it can be paused and sought.
+  // The start and end are in the path so the playlist's relative segment links keep them.
+  const catchupKey = (r) => `c-${r.ch.id}-${r.start}-${r.end}`;
+  app.get('/catchup/:id/:start/:end/index.m3u8', wrap(async (req, res) => {
+    const r = await sources.archiveRange(req.params.id, +req.params.start, +req.params.end);
+    if (r.start !== +req.params.start) return res.status(400).json({ error: 'Catch-up start must be a whole minute' });
+    const s = await live.ensureVod(catchupKey({ ...r, end: +req.params.end }), sources.archiveUrl(r.ch, r.start, r.end));
+    s.last = Date.now();
+    let f = await live.waitPlaylist(s, 45000);
+    if (f && live.vodEmpty(s)) f = null;
+    if (!f) {
+      let detail = s.err.trim().split('\n').pop() || (s.proc.exitCode === null ? 'no picture from the provider within 45 seconds' : 'the provider sent no video');
+      live.stopVod(s);
+      // The usual cause: every connection the account allows is in use (another device is watching).
+      try {
+        const u = ((await sources.accountInfo()) || {}).user_info || {};
+        if (+u.max_connections && +u.active_cons >= +u.max_connections) detail = `your provider account is using ${u.active_cons} of ${u.max_connections} connections. Stop watching on another device and try again`;
+      } catch { /* keep the ffmpeg reason */ }
+      return res.status(502).json({ error: "The provider's archive did not start", detail });
+    }
+    res.set({ 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' });
+    res.send(tokenizePlaylist(fs.readFileSync(f, 'utf8'), typeof req.query.t === 'string' ? req.query.t : ''));
+  }));
+  app.get('/catchup/:id/:start/:end/:file', (req, res) => {
+    if (!SEGMENT.test(req.params.file)) return res.status(404).end();
+    const s = live.vod.get(`c-${req.params.id}-${req.params.start}-${req.params.end}`);
+    if (!s) return res.status(404).end();
+    s.last = Date.now();
+    res.set('Cache-Control', 'no-store');
+    res.sendFile(path.join(s.dir, req.params.file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
+  });
+
   // ---- recording ----
+  // { channelId, minutes, title } records live TV; with archive: { start, end } (ms) it records from catch-up.
   app.post('/api/record', wrap(async (req, res) => {
-    res.json(await recorder.start({ channelId: req.body.channelId, minutes: +req.body.minutes || 0, title: req.body.title || '' }));
+    const b = req.body || {};
+    let archive = b.archive && typeof b.archive === 'object' ? { start: +b.archive.start, end: +b.archive.end } : null;
+    if (archive && b.pad !== false) {
+      // Like scheduled recordings: start a little early and end a little late (games run over), within the archive.
+      const c = cfg.get(), w = sources.archiveWindow(await sources.getChannel(b.channelId));
+      const start = archive.start - (c.padBeforeMin || 0) * 60000;
+      archive = { start: w && archive.start >= w.from ? Math.max(start, w.from) : start, end: archive.end + (c.padAfterMin || 0) * 60000 };
+    }
+    res.json(await recorder.start({ channelId: b.channelId, minutes: +b.minutes || 0, title: String(b.title || '').slice(0, 200), archive }));
   }));
   app.get('/api/record/status', (req, res) => res.json(recorder.status()));
   app.post('/api/record/:id/stop', (req, res) => res.json({ ok: recorder.stop(req.params.id) }));

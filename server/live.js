@@ -84,6 +84,7 @@ class Live {
   // ---- VOD: transcode a movie/episode to a growing HLS "event" playlist (seekable in what is already converted) ----
   async ensureVod(key, url) {
     let s = this.vod.get(key);
+    if (s && this.vodEmpty(s)) { this._killVod(s); s = null; }   // ended without any picture: try again
     if (s) { s.last = Date.now(); return s; }
     const ff = this.getFfmpeg();
     if (!ff) throw new Error('ffmpeg not found - set its path in Settings');
@@ -104,6 +105,19 @@ class Live {
     proc.on('error', (e) => { s.err = e.message; });
     this.vod.set(key, s);
     return s;
+  }
+
+  // A conversion that produced nothing: drop it so the next try starts afresh.
+  stopVod(s) { if (this.vod.get(s.key) === s) this._killVod(s); }
+
+  // ffmpeg finished but wrote (almost) no video: the source sent nothing, e.g. a provider at its
+  // connection limit answers an archive request with an empty stream.
+  vodEmpty(s) {
+    if (s.proc.exitCode === null) return false;
+    let text = '';
+    try { text = fs.readFileSync(path.join(s.dir, 'index.m3u8'), 'utf8'); } catch { return true; }
+    const secs = [...text.matchAll(/#EXTINF:([\d.]+)/g)].reduce((n, m) => n + +m[1], 0);
+    return secs < 1;
   }
 
   _killVod(s) {
