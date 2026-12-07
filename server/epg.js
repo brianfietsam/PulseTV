@@ -4,7 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const TTL = 6 * 3600 * 1000;
-const PAST = 2 * 3600 * 1000;       // keep programmes that ended within the last 2h
+const PAST = 2 * 3600 * 1000;       // keep programmes that ended within the last 2h...
+const DAY = 86400000;                // ...or, on catch-up channels, as far back as the provider's archive reaches
 const FUTURE = 75 * 3600 * 1000;    // ...and up to ~3 days ahead
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -67,7 +68,7 @@ class Epg {
     return (this.sources.mem && this.sources.mem.tvgUrl) || '';
   }
 
-  _sig() { return crypto.createHash('sha1').update(this.url()).digest('hex'); }
+  _sig() { return crypto.createHash('sha1').update('v2:' + this.url()).digest('hex'); }   // v2: catch-up history kept
 
   _fromDisk() {
     try {
@@ -114,13 +115,18 @@ class Epg {
     const url = this.url();
     if (!url) throw new Error('No guide (XMLTV) URL - set one in Settings.');
     const wanted = new Set(d.channels.map((c) => (c.epgId || '').toLowerCase()).filter(Boolean));
+    const keepBack = new Map();      // guide id -> how far back to keep (ms); several channels can share one id
+    for (const c of d.channels) {
+      const id = (c.epgId || '').toLowerCase();
+      if (id && c.archive) keepBack.set(id, Math.max(keepBack.get(id) || 0, c.archive * DAY));
+    }
     if (!wanted.size) throw new Error('This playlist has no guide IDs (epg_channel_id / tvg-id).');
     const res = await fetch(url, { headers: { 'User-Agent': this.cfg.get().userAgent }, signal: AbortSignal.timeout(15 * 60000) });
     if (!res.ok) throw new Error(`Guide download failed: HTTP ${res.status}.`);
     let stream = res.body;
     if (/\.gz(\?|$)/i.test(url) && !res.headers.get('content-encoding')) stream = stream.pipeThrough(new DecompressionStream('gzip'));
 
-    const now = Date.now(), lo = now - PAST, hi = now + FUTURE;
+    const now = Date.now(), hi = now + FUTURE;
     const map = new Map();
     let buf = '';
     for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
@@ -132,7 +138,7 @@ class Epg {
         const ch = (attr(m[1], 'channel') || '').toLowerCase();
         if (!wanted.has(ch)) continue;
         const s = xmltvTime(attr(m[1], 'start')), e = xmltvTime(attr(m[1], 'stop'));
-        if (!(e > s) || e < lo || s > hi) continue;
+        if (!(e > s) || e < now - (keepBack.get(ch) || PAST) || s > hi) continue;
         let arr = map.get(ch); if (!arr) map.set(ch, (arr = []));
         arr.push([s, e, tag(m[2], 'title'), tag(m[2], 'desc').slice(0, 400)]);
       }

@@ -12,6 +12,7 @@ const { start } = require('../server');
 const { findFfmpeg } = require('../server/ffmpeg');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stampOf = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}`; };
 const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1; } else console.log('ok  -', m); };
 
 (async () => {
@@ -91,6 +92,87 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   for (let i = 0; i < 20; i++) { if (!(await j('/api/record/status')).active.length) break; await sleep(500); }
   const list2 = await j('/api/recordings');
   ok(list2.some((r) => r.name.includes('Scheduled Test') && r.size > 20000), 'scheduled recording file saved with program title');
+
+  // ---- catch-up: the provider's archive of past programmes ----
+  const chs = (await j('/api/channels')).items;
+  ok(chs.find((c) => c.id === '1').archive === 2 && chs.find((c) => c.id === '2').archive === 0, 'catch-up days read from the provider (tv_archive)');
+  const SLOT = 1800000, slotNow = Math.floor(Date.now() / SLOT) * SLOT;
+  let gPast;
+  for (let i = 0; i < 60; i++) { gPast = await j(`/api/guide?from=${slotNow - 5 * 3600000}&hours=2`); if (!gPast.loading) break; await sleep(500); }
+  ok(gPast.rows.length === 1 && gPast.rows[0].archive === 2 && gPast.rows[0].progs.length >= 4, 'guide keeps hours-old programmes on a catch-up channel');
+  const cu = await j('/api/catchup/1');
+  ok(cu.archive === 2 && cu.items.length >= 10 && cu.items.every((x, i) => !i || x.start < cu.items[i - 1].start), 'catch-up list for a channel, newest first');
+  ok(cu.items[0].airing && cu.items[0].title === 'On Now', 'the programme on now is listed (start over)');
+  const arch2 = cu.items.find((x) => x.start === slotNow - 2 * SLOT);
+  ok(arch2 && arch2.title === 'Archived 2' && arch2.archived === true && arch2.desc === 'From the archive', "provider's own archive list wins over the guide");
+  ok(cu.items.some((x) => x.archived === null && /& Friends/.test(x.title)), 'older guide programmes fill in the archive window');
+  ok((await j('/api/catchup/2')).archive === 0 && (await j('/api/catchup/2')).items.length === 0, 'channel without catch-up has no archive');
+  ok(!JSON.stringify(cu).includes('/u/p/'), 'no credentials leak in the catch-up list');
+
+  // watch from the archive: the provider is asked for the right minute in its own time zone
+  const tsWant = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}:${p.hour}-${p.minute}`; };
+  mock.timeshift.length = 0;
+  const cs = arch2.start, ce = arch2.end;
+  const cp = await fetch(`${base}/catchup/1/${cs}/${ce}/index.m3u8`);
+  const cpText = await cp.text();
+  ok(cp.status === 200 && cpText.includes('#EXTM3U') && cpText.includes('seg_'), 'catch-up programme plays (converted to HLS)');
+  ok(mock.timeshift[0] && mock.timeshift[0].minutes === 30 && mock.timeshift[0].start === tsWant(cs) && mock.timeshift[0].id === '1', `provider timeshift asked for ${tsWant(cs)} (New York time), 30 minutes`);
+  const cseg = cpText.split('\n').find((l) => l.endsWith('.ts'));
+  const csr = await fetch(`${base}/catchup/1/${cs}/${ce}/${cseg}`);
+  ok(csr.status === 200 && (await csr.arrayBuffer()).byteLength > 1000, 'catch-up segment served');
+  ok((await fetch(`${base}/catchup/1/${cs}/${ce}/..%2Fconfig.json`)).status === 404, 'catch-up segment path traversal blocked');
+  const cbad = async (u) => { const r = await fetch(base + u); return { status: r.status, error: (await r.json().catch(() => ({}))).error || '' }; };
+  ok(/older than the 2-day archive/.test((await cbad(`/catchup/1/${slotNow - 3 * 86400000}/${slotNow - 3 * 86400000 + SLOT}/index.m3u8`)).error), 'too old for the archive: refused with the reason');
+  ok(/no catch-up archive/.test((await cbad(`/catchup/2/${cs}/${ce}/index.m3u8`)).error), 'channel without catch-up refused');
+  ok((await cbad(`/catchup/1/${cs + 1234}/${ce}/index.m3u8`)).status === 400, 'catch-up start must be a whole minute');
+  // the provider answers with an empty stream (all its connections in use): a clear error, and the next try starts afresh
+  const bs = slotNow - 3 * SLOT, be = bs + SLOT;
+  mock.busy = true;
+  const busy = await fetch(`${base}/catchup/1/${bs}/${be}/index.m3u8`);
+  const busyBody = await busy.json().catch(() => ({}));
+  ok(busy.status === 502 && /using 2 of 2 connections/.test(busyBody.detail || ''), 'archive that sends nothing: explained as the connection limit: ' + busyBody.detail);
+  mock.busy = false;
+  const again = await fetch(`${base}/catchup/1/${bs}/${be}/index.m3u8`);
+  ok(again.status === 200 && (await again.text()).includes('seg_'), 'the next try plays once a connection is free');
+  const so = cu.items[0];
+  mock.timeshift.length = 0;
+  const sor = await fetch(`${base}/catchup/1/${so.start}/${so.end}/index.m3u8`);
+  ok(sor.status === 200 && mock.timeshift[0] && mock.timeshift[0].minutes === Math.ceil((Date.now() - so.start) / 60000), 'start over: replays the programme on now up to the present');
+
+  // record from the archive
+  mock.archiveSeconds = 60;
+  mock.timeshift.length = 0;
+  const ar = await post('/api/record', { channelId: '1', title: 'Archived 2', archive: { start: cs, end: cs + 60000 } });
+  ok(ar.id && ar.archive && ar.archive.start === cs && ar.endAt === null, 'recording from the archive started');
+  let arDone;
+  for (let i = 0; i < 120; i++) { const s = await j('/api/record/status'); arDone = s.recent.find((x) => x.id === ar.id); if (arDone) break; await sleep(500); }
+  ok(arDone && arDone.status === 'done' && arDone.archive.done >= 55, `archive recording finished (${arDone && arDone.archive.done}s saved)`);
+  ok(arDone && !/bitrate=|speed=|progress=/.test(arDone.note || ''), 'no ffmpeg progress line shown as a note: ' + (arDone && arDone.note));
+  const arName = arDone && arDone.files[0];
+  ok(arName && arName.startsWith('Archived 2 - ') && arName.includes(stampOf(cs)), `named after the programme and when it aired: ${arName}`);
+  const arProbe = arName ? spawnSync(ff.path, ['-hide_banner', '-i', path.join(tmp, 'rec', arName)], { encoding: 'utf8' }).stderr : '';
+  ok(/Video: h264/.test(arProbe) && /Duration: 00:0(0:5\d|1:0\d)/.test(arProbe), 'archive recording is the whole minute: ' + (arProbe.match(/Duration: [\d:.]+/) || [''])[0]);
+  ok(mock.timeshift.length === 1 && mock.timeshift[0].minutes === 1, 'one provider request for an archive that arrived whole');
+
+  // the provider's archive stops short: keep what arrived, resume from the right minute, then give up with a note
+  mock.archiveSeconds = 8;
+  mock.timeshift.length = 0;
+  const ar2 = await post('/api/record', { channelId: '1', title: 'Short Archive', archive: { start: cs, end: cs + 120000 } });
+  let ar2Done;
+  for (let i = 0; i < 120; i++) { const s = await j('/api/record/status'); ar2Done = s.recent.find((x) => x.id === ar2.id); if (ar2Done) break; await sleep(500); }
+  ok(ar2Done && ar2Done.status === 'done' && /archive ended at 0:08 of 2:00/.test(ar2Done.note || ''), "archive that stops short: kept, with a note (" + (ar2Done && ar2Done.note) + ')');
+  ok(mock.timeshift.length === 4 && mock.timeshift.every((t) => t.start === tsWant(cs) && t.minutes === 2), 'resumed from the minute it stopped in, then gave up after 3 tries that added nothing');
+  ok(ar2Done && ar2Done.files.length === 1 && fs.existsSync(path.join(tmp, 'rec', ar2Done.files[0])), 'the part that did arrive is saved as one file');
+  ok(!fs.existsSync(path.join(tmp, 'rec', '.parts')) || !fs.readdirSync(path.join(tmp, 'rec', '.parts')).length, 'no leftover pieces');
+  mock.busy = true;
+  const ar3 = await post('/api/record', { channelId: '1', title: 'Busy', archive: { start: cs, end: cs + 60000 } });
+  let ar3Done;
+  for (let i = 0; i < 80; i++) { const s = await j('/api/record/status'); ar3Done = s.recent.find((x) => x.id === ar3.id); if (ar3Done) break; await sleep(500); }
+  mock.busy = false;
+  ok(ar3Done && ar3Done.status === 'failed' && /using 2 of 2 connections/.test(ar3Done.error), 'archive recording at the connection limit fails with the reason: ' + (ar3Done && ar3Done.error));
+  const badRec = await post('/api/record', { channelId: '2', archive: { start: cs, end: ce } });
+  ok(/no catch-up archive/.test(badRec.error || ''), 'recording from a channel without catch-up refused');
+  mock.archiveSeconds = 8;
 
   // ---- VOD: movies, series, box-office sort, downloads ----
   const dlDir = path.join(tmp, 'dl');
@@ -463,7 +545,7 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok((await ask('/')) === offlinePage, 'offline page when a tunnel reports the PC is down');
   answer = async () => ({ status: 200 });
   ok((await ask('/')).status === 200, 'live page used when the PC answers');
-  ok(['/api/channels', '/dl?f=x', '/live/1/index.m3u8', '/rec/a.mp4', '/vodplay/x'].every((p) => ask(p) === null) && ask('/app.js', 'no-cors') === null, 'data, video and app files are never intercepted');
+  ok(['/api/channels', '/dl?f=x', '/live/1/index.m3u8', '/rec/a.mp4', '/vodplay/x', '/catchup/1/2/3/index.m3u8'].every((p) => ask(p) === null) && ask('/app.js', 'no-cors') === null, 'data, video and app files are never intercepted');
 
   await app.shutdown(); mock.close();
   fs.rmSync(tmp, { recursive: true, force: true });
