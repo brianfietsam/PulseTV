@@ -43,6 +43,9 @@ const DEFAULTS = {
   hiddenCategories: [],
   hiddenMovieCategories: [], // VOD categories left out of the movies page
   hiddenSeriesCategories: [],// ...and of the tv shows page and discovery
+  vodRegion: 'us',           // movies & tv shows from: us (United States only) | english (+ UK, CA, AU, NZ, IE) | all
+  vodMainstream: 'mainstream',// mainstream (well-known titles, needs TMDB) | hits (only the biggest) | all
+  parental: { enabled: false, level: 'older', blockUnrated: true, relockHours: 4, pinSalt: '', pinHash: '', epoch: 1 },
   favorites: [],
   epgUrl: '',                // optional XMLTV override; blank = auto
   tmdbRegion: 'US',          // country used for theatrical / streaming release dates

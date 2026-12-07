@@ -67,6 +67,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
     port, recordDir: path.join(tmp, 'rec'), downloadDir: path.join(tmp, 'media'),
     source: { type: 'xtream', server: `http://127.0.0.1:${xport}`, username: 'u', password: 'p' },
+    tmdbKey: 'testkey', tmdbBase: `http://127.0.0.1:${xport}/tmdb`,
     remote: { tunnel: 'manual', publicUrl: pub, website: fb.base, serverName: 'Test PC' },
   }));
   const app = await start({ dataDir, port });
@@ -84,6 +85,9 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     const body = route.request().url().endsWith('firebase-auth.js') ? FAKE_AUTH(tok) : FAKE_APP;
     route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
   });
+  // TMDB posters and backdrops: a flat placeholder (no internet in tests).
+  await page.route('https://image.tmdb.org/**', (route) => route.fulfill({ status: 200, contentType: 'image/svg+xml',
+    body: `<svg xmlns="http://www.w3.org/2000/svg" width="342" height="513"><rect width="100%" height="100%" fill="#${(route.request().url().length * 2654435761 % 0xffffff).toString(16).padStart(6, '0')}"/></svg>` }));
   // The tunnel: requests to the server's public address arrive "from the internet".
   await page.route(`${pub}/**`, (route) => route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': '198.51.100.9' } }));
 
@@ -111,6 +115,21 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.fill('#gq', 'test');   // search: the first category in the mock has no guide data
   await page.waitForSelector('.grow .chan', { timeout: 30000 });
   ok((await page.textContent('#rows')).includes('Test Pattern HD'), 'the guide loads from the server through the tunnel');
+
+  // Phone (portrait): categories sit behind a button and open as a vertical list.
+  await page.setViewportSize({ width: 390, height: 780 });
+  ok(await page.isVisible('#catToggle') && await page.isHidden('#cats'), 'phone: categories collapsed behind a button');
+  await page.click('#catToggle');
+  const boxes = await page.$$eval('#cats .cat', (bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y })));
+  ok(boxes.length > 1 && boxes.every((b, i) => !i || (b.x === boxes[0].x && b.y > boxes[i - 1].y)) && await page.isHidden('#rows'), 'phone: categories open as a vertical list over the guide');
+  const pick = await page.$eval('#cats .cat:nth-child(2)', (b) => b.dataset.cat);
+  await page.click('#cats .cat:nth-child(2)');
+  ok(await page.isHidden('#cats') && await page.isVisible('#rows') && (await page.textContent('#catCur')) === pick, 'phone: picking a category closes the list and shows it');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'guide-phone.png') });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  ok(await page.isHidden('#catToggle') && await page.isVisible('#cats'), 'desktop: categories rail is always shown');
+  await page.fill('#gq', 'test');
+  await page.waitForSelector('.grow .chan', { timeout: 30000 });
 
   await page.click('.grow .chan');
   await page.waitForFunction(() => { const v = document.querySelector('#video'); return v && v.readyState >= 2; }, null, { timeout: 45000 }).catch(() => {});
@@ -190,6 +209,50 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     await page.locator('#remotePanel').screenshot({ path: path.join(process.env.SHOT_DIR, 'remote-panel.png') });
     await page.locator('#updatePanel').screenshot({ path: path.join(process.env.SHOT_DIR, 'update-panel.png') });
   }
+
+  // ---- movies & tv shows home (Netflix-style rows) and parental controls, through the tunnel ----
+  const local = (u, body, method = 'PUT') => fetch(`http://127.0.0.1:${port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await page.click('#pivot [data-view="movies"]');
+  await page.click('#mvLists [data-list="home"]');
+  await page.waitForSelector('#mvHome .hero', { timeout: 30000 });
+  ok((await page.textContent('#mvHome .hero h2')) === 'Big Blockbuster' && await page.locator('#mvHome .hrow').count() >= 3, 'movies home: featured title and rows');
+  ok(await page.locator('#mvHome .hrow[aria-label="Top 10 movies this week"] .rank').first().textContent() === '1', 'movies home: top 10 row ranked');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'movies-home.png') });
+  await page.click('#mvHome .hrow .card');
+  await page.waitForSelector('#sheet:not([hidden])');
+  await page.waitForFunction(() => /very big film/.test(document.querySelector('#shPlot').textContent));
+  ok(true, 'a poster opens the movie info panel');
+  await page.click('#shClose');
+  await page.click('#pivot [data-view="shows"]');
+  await page.click('#tvLists [data-list="home"]');
+  await page.waitForSelector('#tvHome .hrow .card', { timeout: 30000 });
+  ok((await page.textContent('#tvHome')).includes('Space Show'), 'tv shows home lists the provider’s popular show');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'shows-home.png') });
+
+  ok((await local('/api/parental', { enabled: true, newPin: '2468', level: 'little' })).enabled, 'parental controls turned on (little kids)');
+  await page.reload();
+  await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
+  await page.click('#pivot [data-view="movies"]');
+  await page.waitForSelector('#mvHome .kidsbar', { timeout: 30000 });
+  ok(await page.isVisible('#plock.on') && !(await page.locator('#mvHome .hero').count()) && !(await page.textContent('#mvHome')).includes('Big Blockbuster'), 'locked device: PG-13 movie hidden, lock shown');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'movies-locked.png') });
+  await page.click('#plock');
+  await page.waitForSelector('#pinDlg:not([hidden])');
+  await page.fill('#pinIn', '1111'); await page.click('#pinForm button.solid');
+  await page.waitForFunction(() => /Wrong PIN/.test(document.querySelector('#pinErr').textContent));
+  ok(true, 'wrong PIN refused');
+  await page.fill('#pinIn', '2468'); await page.click('#pinForm button.solid');
+  await page.waitForSelector('#mvHome .hero', { timeout: 30000 });
+  ok(await page.isHidden('#pinDlg') && !(await page.locator('#plock.on').count()), 'the PIN unlocks this device (header goes through the tunnel)');
+  const vodReq = page.waitForResponse((r) => r.url().includes('/vodplay/m-100/direct'), { timeout: 30000 });
+  await page.click('#mvHome .hero button.solid');
+  const vr = await vodReq;
+  ok(/[?&]pu=/.test(vr.url()) && [200, 206].includes(vr.status()), `unlocked video link carries the unlock (HTTP ${vr.status()})`);
+  await page.click('#stClose');
+  await page.click('#plock');
+  await page.waitForSelector('#mvHome .kidsbar', { timeout: 30000 });
+  ok(await page.isVisible('#plock.on'), 'locking again restores parental controls on this device');
+  await local('/api/parental', { pin: '2468', enabled: false });
 
   // a reload reuses the saved session (no pairing again)
   await page.reload();

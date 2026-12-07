@@ -42,7 +42,7 @@ try {
 }
 
 // Nothing user-facing still says LuxxeTV (internal ids kept on purpose are listed in README).
-const shown = ['public/index.html', 'public/offline.html', 'public/manifest.webmanifest', 'public/app.js', 'public/remote.js', 'electron/main.js'];
+const shown = ['public/index.html', 'public/offline.html', 'public/manifest.webmanifest', 'public/app.js', 'public/remote.js', 'public/browse.js', 'public/vod.js', 'public/shows.js', 'electron/main.js'];
 const left = shown.filter((f) => /LuxxeTV/.test(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/^\s*\/\/.*$/gm, '')));
 ok(left.length === 0, `no LuxxeTV left in the UI${left.length ? ': ' + left.join(', ') : ''}`);
 

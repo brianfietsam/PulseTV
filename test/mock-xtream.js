@@ -165,9 +165,20 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
       res.writeHead(200, { 'Content-Length': body.length, 'Content-Type': 'video/mp4' });
       return res.end(body);
     }
-    if (u.pathname === '/tmdb/movie/603') return res.end(JSON.stringify({ id: 603, title: 'Big Blockbuster', overview: 'A very big film.', revenue: 463000000, ...DETAILS }));
-    if (u.pathname === '/tmdb/movie/604') return res.end(JSON.stringify({ revenue: 12000000 }));
+    // TMDB facts for the region / mainstream / parental filters: Big Blockbuster is a well-known US PG-13 film,
+    // Small Drama a little-known US R-rated one, Space Show a well-known US TV-PG series.
+    const usRating = (cert) => ({ release_dates: { results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, certification: '12A' }] }, { iso_3166_1: 'US', release_dates: [{ type: 3, certification: cert }] }] } });
+    if (u.pathname === '/tmdb/movie/603') return res.end(JSON.stringify({ id: 603, title: 'Big Blockbuster', overview: 'A very big film.', revenue: 463000000, vote_count: 12000, original_language: 'en', production_countries: [{ iso_3166_1: 'US' }], ...usRating('PG-13'), ...DETAILS }));
+    if (u.pathname === '/tmdb/movie/604') return res.end(JSON.stringify({ id: 604, revenue: 12000000, vote_count: 150, original_language: 'en', production_countries: [{ iso_3166_1: 'US' }], ...usRating('R') }));
     if (u.pathname === '/tmdb/search/movie') return res.end(JSON.stringify({ results: [{ id: 604 }] }));
+    if (u.pathname === '/tmdb/search/tv') return res.end(JSON.stringify({ results: [{ id: 701 }] }));
+    if (u.pathname === '/tmdb/tv/701') return res.end(JSON.stringify({ id: 701, name: 'Space Show', vote_count: 900, original_language: 'en', origin_country: ['US'], content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-PG' }] } }));
+    const MV = [{ id: 603, title: 'Big Blockbuster', release_date: '2003-05-01', original_language: 'en', poster_path: '/bb.jpg', backdrop_path: '/bbw.jpg', overview: 'A very big film.', vote_count: 12000, vote_average: 7.5 },
+      { id: 604, title: 'Small Drama', release_date: '2010-02-01', original_language: 'en', poster_path: '/sd.jpg', vote_count: 150, vote_average: 8 },
+      { id: 605, title: 'Not On Provider', release_date: '2020-01-01', original_language: 'en', vote_count: 5000, vote_average: 7 }];
+    const TV = [{ id: 701, name: 'Space Show', first_air_date: '2021-03-01', original_language: 'en', origin_country: ['US'], poster_path: '/ss.jpg', backdrop_path: '/ssw.jpg', vote_count: 900, vote_average: 8.2 }];
+    if (/^\/tmdb\/(trending\/movie\/week|movie\/(popular|top_rated)|discover\/movie)$/.test(u.pathname)) return res.end(JSON.stringify({ page: 1, total_pages: 1, results: MV }));
+    if (/^\/tmdb\/(trending\/tv\/week|tv\/(popular|top_rated|on_the_air)|discover\/tv)$/.test(u.pathname)) return res.end(JSON.stringify({ page: 1, total_pages: 1, results: TV }));
     if (u.pathname.startsWith('/tmdb/')) { res.statusCode = 404; return res.end('{}'); }
     if (u.pathname === '/xmltv.php') {
       // 30-minute programmes, from 6h ago to 44h ahead, timestamps written with a +0100 offset

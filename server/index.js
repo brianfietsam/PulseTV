@@ -16,6 +16,8 @@ const { findFfmpeg, listEncoders } = require('./ffmpeg');
 const { Tmdb } = require('./tmdb');
 const { TvDiscover } = require('./discover');
 const { Vod, findMatch } = require('./vod');
+const { Curator, isAdultName, REGIONS, MAINSTREAM } = require('./curate');
+const { Browse } = require('./browse');
 const { Watchlist } = require('./watchlist');
 const { Shows, MONITOR, NEW_SEASONS } = require('./shows');
 const { Progress } = require('./progress');
@@ -55,6 +57,9 @@ async function start({ dataDir, port, shell }) {
   const watchlist = new Watchlist({ cfg, dataDir, tmdb, vod, sources });
   const shows = new Shows({ cfg, dataDir, vod, downloads });
   const progress = new Progress(dataDir);
+  const curator = new Curator({ cfg, meta: vod.meta });
+  vod.curator = curator;
+  const browse = new Browse({ tmdb, vod, progress });
   downloads.onFinished = (job) => shows.downloaded(job);
   watchlist.onDone = (file) => downloads.queueShrink(file);
   watchlist.onRemove = (file) => downloads.forget(file);
@@ -139,7 +144,7 @@ async function start({ dataDir, port, shell }) {
     if (allowedOrigin(origin)) {
       res.set({
         'Access-Control-Allow-Origin': origin, Vary: 'Origin',
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, X-Pulse-Unlock, X-Luxxe-Unlock',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
         'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
         'Access-Control-Max-Age': '600',
@@ -201,13 +206,35 @@ async function start({ dataDir, port, shell }) {
   app.use(['/api', '/live', '/rec', '/dl', '/vodplay', '/catchup'], guard);
   app.use('/api/fs', admin);
 
+  // ---- parental controls (server/curate.js): every device is restricted until it is unlocked with the PIN ----
+  const locked = (req) => curator.locked(req);
+  const KIDS_MSG = 'Parental controls are on. Unlock with the PIN to do that.';
+  const noKids = (req, res, next) => (locked(req) ? res.status(403).json({ error: KIDS_MSG, parental: true }) : next());
+  const blocked = (res) => res.status(403).json({ error: 'Parental controls block this title. Unlock with the PIN to watch it.', parental: true });
+  app.get('/api/parental', (req, res) => res.json(curator.parentalPublic(req)));
+  app.post('/api/parental/unlock', wrap(async (req, res) => {
+    try { res.json(curator.unlock((req.body || {}).pin)); } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+  }));
+  app.put('/api/parental', admin, wrap(async (req, res) => {
+    try { curator.update(req.body || {}); browse.invalidate(); res.json(curator.parentalPublic(req)); }
+    catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+  }));
+  // Forgotten PIN: only at the server PC itself (its own window or a browser on it). Not from other devices on the
+  // home network: without a web password those are admins too, and a child's tablet must not be able to clear the PIN.
+  const onThisPc = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !isRemote(req);
+  app.post('/api/parental/reset', admin, (req, res) => {
+    if (!onThisPc(req)) return res.status(403).json({ error: 'For safety the PIN can only be reset on the server PC itself (open PulseTV there).' });
+    curator.reset(); res.json(curator.parentalPublic(req));
+  });
+
   // ---- channels ----
   app.get('/api/categories', wrap(async (req, res) => {
     const d = await sources.ensure();
     const hidden = new Set(cfg.get().hiddenCategories || []);
     const counts = new Map();
     d.channels.forEach((c) => counts.set(c.cat, (counts.get(c.cat) || 0) + 1));
-    const all = d.categories.map((c) => ({ ...c, count: counts.get(c.name) || 0, hidden: hidden.has(c.name) }));
+    const kids = locked(req);
+    const all = d.categories.filter((c) => !(kids && isAdultName(c.name))).map((c) => ({ ...c, count: counts.get(c.name) || 0, hidden: hidden.has(c.name) }));
     res.json(req.query.all ? all : all.filter((c) => !c.hidden));
   }));
   app.put('/api/categories/hidden', wrap(async (req, res) => {
@@ -216,7 +243,7 @@ async function start({ dataDir, port, shell }) {
     res.json({ ok: true });
   }));
   app.get('/api/channels', wrap(async (req, res) => {
-    res.json(await sources.query({ cat: req.query.cat, q: req.query.q, offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 200, 500) }));
+    res.json(await sources.query({ cat: req.query.cat, q: req.query.q, offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 200, 500), block: locked(req) ? isAdultName : null }));
   }));
   app.get('/api/epg/:id', wrap(async (req, res) => {
     // Prefer the downloaded XMLTV guide (hours ahead); fall back to the provider's short EPG.
@@ -251,7 +278,7 @@ async function start({ dataDir, port, shell }) {
     const from = +req.query.from || Date.now();
     const to = from + (Math.min(+req.query.hours || 6, 24)) * 3600000;
     const only = req.query.cat !== '__fav__' && req.query.only !== '0';   // favorites always list every channel
-    const items = (await sources.query({ cat: req.query.cat, q: req.query.q, offset: 0, limit: 1e9 })).items;
+    const items = (await sources.query({ cat: req.query.cat, q: req.query.q, offset: 0, limit: 1e9, block: locked(req) ? isAdultName : null })).items;
     const rows = [];
     for (const it of items) {
       const progs = epg.get(d.byId.get(it.id).epgId, from, to);
@@ -351,21 +378,35 @@ async function start({ dataDir, port, shell }) {
 
   // ---- movies & TV shows (Xtream VOD) ----
   const kindOf = (req) => (req.query.kind === 'series' ? 'series' : 'movies');
-  app.get('/api/vod/categories', wrap(async (req, res) => res.json(await vod.categories(kindOf(req), !!req.query.all))));
+  app.get('/api/vod/categories', wrap(async (req, res) => res.json(await vod.categories(kindOf(req), !!req.query.all, locked(req)))));
+  // The Netflix-style home: featured title + rows (continue watching, top 10, popular, new, genres...).
+  app.get('/api/vod/browse', wrap(async (req, res) => res.json({ ...await browse.home(kindOf(req), { locked: locked(req) }), parental: curator.parentalPublic(req) })));
   app.put('/api/vod/categories/hidden', admin, (req, res) => res.json({ hidden: vod.setHidden(req.body.kind === 'series' ? 'series' : 'movies', req.body.hidden) }));
   app.get('/api/vod/discover', wrap(async (req, res) => {
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
-    res.json(await discover.list({ filter: req.query.filter, sort: req.query.sort }));
+    res.json(await discover.list({ filter: req.query.filter, sort: req.query.sort, locked: locked(req) }));
   }));
   app.get('/api/vod/items', wrap(async (req, res) => {
     res.json(await vod.query({ kind: kindOf(req), cat: req.query.cat, q: req.query.q, sort: req.query.sort,
-      offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 60, 200) }));
+      offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 60, 200), locked: locked(req) }));
   }));
-  app.get('/api/vod/movie/:id', wrap(async (req, res) => res.json(await vod.movieInfo(req.params.id))));
-  app.get('/api/vod/series/:id', wrap(async (req, res) => res.json(await vod.series(req.params.id))));
+  // Opening or playing one title: only parental controls can block it.
+  const seriesOk = async (req, id) => {
+    if (!locked(req)) return true;
+    const it = (await vod.ensure('series')).byId.get(String(id));
+    return !!it && curator.playable('series', it, true);
+  };
+  app.get('/api/vod/movie/:id', wrap(async (req, res) => {
+    if (locked(req) && !await curator.playable('movies', await vod.movie(req.params.id), true)) return blocked(res);
+    res.json(await vod.movieInfo(req.params.id));
+  }));
+  app.get('/api/vod/series/:id', wrap(async (req, res) => {
+    if (!await seriesOk(req, req.params.id)) return blocked(res);
+    res.json(await vod.series(req.params.id));
+  }));
 
   // ---- downloads ----
-  app.post('/api/downloads', wrap(async (req, res) => {
+  app.post('/api/downloads', noKids, wrap(async (req, res) => {
     const b = req.body || {};
     let jobs;
     if (b.type === 'movie') jobs = await downloads.addMovie(b.id);
@@ -395,7 +436,7 @@ async function start({ dataDir, port, shell }) {
   app.post('/api/downloads/clear', (req, res) => { downloads.clearFinished(); res.json({ ok: true }); });
   app.post('/api/downloads/:id/cancel', (req, res) => res.json({ ok: downloads.cancel(req.params.id) }));
   app.delete('/api/downloads/file', (req, res) => res.json({ ok: downloads.remove(req.query.f) }));
-  app.get('/dl', (req, res) => {
+  app.get('/dl', noKids, (req, res) => {
     const f = downloads.resolve(req.query.f);
     if (!f) return res.status(404).end();
     if (req.query.download) return res.download(f);
@@ -406,19 +447,20 @@ async function start({ dataDir, port, shell }) {
   app.get('/api/shows', (req, res) => res.json({ items: shows.list(), status: shows.status(), options: shows.options() }));
   app.post('/api/shows/check', wrap(async (req, res) => res.json(await shows.check(req.body && req.body.id))));
   app.get('/api/shows/:id', wrap(async (req, res) => {
+    if (!await seriesOk(req, req.params.id)) return blocked(res);
     const show = await vod.series(req.params.id);
     const s = shows.get(req.params.id);
     res.json({ show: s ? shows.pub(s, show) : null, episodes: shows.episodes(show), options: shows.options() });
   }));
   const showOpts = (b = {}) => ({ monitor: b.monitor, newSeasons: b.newSeasons, specials: b.specials, search: b.search });
-  app.post('/api/shows', wrap(async (req, res) => res.json(await shows.add(req.body.id, showOpts(req.body)))));
-  app.put('/api/shows/:id', wrap(async (req, res) => {
+  app.post('/api/shows', noKids, wrap(async (req, res) => res.json(await shows.add(req.body.id, showOpts(req.body)))));
+  app.put('/api/shows/:id', noKids, wrap(async (req, res) => {
     if (!shows.get(req.params.id)) return res.status(404).json({ error: 'This show is not monitored' });
     res.json(await shows.add(req.params.id, showOpts(req.body)));
   }));
-  app.delete('/api/shows/:id', (req, res) => res.json({ ok: shows.remove(req.params.id) }));
-  app.put('/api/shows/:id/season/:season', wrap(async (req, res) => res.json(await shows.setSeason(req.params.id, req.params.season, !!req.body.on))));
-  app.put('/api/shows/:id/episode/:ep', wrap(async (req, res) => res.json(await shows.setEpisode(req.params.id, req.params.ep, !!req.body.on))));
+  app.delete('/api/shows/:id', noKids, (req, res) => res.json({ ok: shows.remove(req.params.id) }));
+  app.put('/api/shows/:id/season/:season', noKids, wrap(async (req, res) => res.json(await shows.setSeason(req.params.id, req.params.season, !!req.body.on))));
+  app.put('/api/shows/:id/episode/:ep', noKids, wrap(async (req, res) => res.json(await shows.setEpisode(req.params.id, req.params.ep, !!req.body.on))));
 
   // ---- where you left off (shared by every device) ----
   app.get('/api/progress', (req, res) => res.json(progress.get(String(req.query.keys || '').split(',').filter(Progress.valid).slice(0, 2000))));
@@ -433,7 +475,8 @@ async function start({ dataDir, port, shell }) {
   app.delete('/api/schedules/:id', (req, res) => res.json({ ok: scheduler.remove(req.params.id) }));
 
   // ---- movies: upcoming / in theaters / streaming, and the auto-download watchlist ----
-  const decorate = async (items) => {
+  const decorate = async (items, req) => {
+    if (locked(req)) items = items.filter((m) => !m.adult && curator.certAllowed(m.certification, true));
     const lib = vod.cachedLibrary();
     if (!lib && cfg.get().source.type === 'xtream') vod.library().catch(() => {});   // warm in background
     return items.map((m) => {
@@ -446,6 +489,7 @@ async function start({ dataDir, port, shell }) {
     const id = parseInt(req.params.id, 10);
     if (!(id > 0)) return res.status(400).json({ error: 'Invalid movie id' });
     const m = await tmdb.details(id);
+    if (!curator.certAllowed(m.certification, locked(req))) return blocked(res);
     const lib = await vod.library().catch(() => null);
     const v = lib && findMatch(m, lib.items);
     const w = watchlist.get(m.id);
@@ -454,19 +498,19 @@ async function start({ dataDir, port, shell }) {
   app.get('/api/movies', wrap(async (req, res) => {
     const kind = ['theaters', 'upcoming', 'streaming'].includes(req.query.list) ? req.query.list : 'upcoming';
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
-    res.json({ items: await decorate(await tmdb.list(kind)), region: tmdb.region(), libraryLoaded: cfg.get().source.type !== 'xtream' || !!vod.cachedLibrary() });
+    res.json({ items: await decorate(await tmdb.list(kind), req), region: tmdb.region(), libraryLoaded: cfg.get().source.type !== 'xtream' || !!vod.cachedLibrary() });
   }));
   app.get('/api/movies/search', wrap(async (req, res) => {
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
     const q = String(req.query.q || '').trim();
-    res.json({ items: q ? await decorate(await tmdb.search(q)) : [] });
+    res.json({ items: q ? await decorate(await tmdb.search(q), req) : [] });
   }));
   app.get('/api/watchlist', (req, res) => res.json({ items: watchlist.list(), status: watchlist.status() }));
-  app.post('/api/watchlist', wrap(async (req, res) => res.json(await watchlist.add(req.body.tmdbId))));
+  app.post('/api/watchlist', noKids, wrap(async (req, res) => res.json(await watchlist.add(req.body.tmdbId))));
   app.delete('/api/watchlist/:id', (req, res) => res.json({ ok: watchlist.remove(req.params.id, { deleteFile: req.query.deleteFile === '1' }) }));
   app.post('/api/watchlist/:id/retry', (req, res) => res.json({ ok: watchlist.retry(req.params.id) }));
   app.post('/api/watchlist/check', wrap(async (req, res) => res.json(await watchlist.check())));
-  app.get('/dl/movie/:id', (req, res) => {
+  app.get('/dl/movie/:id', noKids, (req, res) => {
     const f = watchlist.resolve(req.params.id);
     if (!f) return res.status(404).end();
     if (req.query.download) return res.download(f);
@@ -494,7 +538,10 @@ async function start({ dataDir, port, shell }) {
     res.set('Cache-Control', 'no-store');
     res.sendFile(path.join(dir, file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
   }
-  app.get('/live/:id/index.m3u8', wrap((req, res) => sendLivePlaylist(req.params.id, req, res)));
+  app.get('/live/:id/index.m3u8', wrap(async (req, res) => {
+    if (locked(req)) { const ch = await sources.getChannel(req.params.id); if (ch && isAdultName(ch.cat)) return blocked(res); }
+    return sendLivePlaylist(req.params.id, req, res);
+  }));
   app.get('/live/:id/:file', (req, res) => sendLiveSegment(req.params.id, req.params.file, res));
 
   // Direct provider link for one channel, for sharing with other players (VLC, TiviMate…).
@@ -507,16 +554,29 @@ async function start({ dataDir, port, shell }) {
 
   // ---- watch movies / episodes in the browser ----
   // key = "m-<movieId>" or "e-<episodeId>"; direct = provider file passed through (seekable), hls = ffmpeg-converted fallback
+  // While parental controls are on, an episode must name its show (?s=<seriesId>) and belong to it, and the show must be allowed.
   const vodSource = async (req) => {
     const m = /^([me])-(\d+)$/.exec(req.params.key);
     if (!m) throw new Error('Bad id');
-    if (m[1] === 'm') { const mv = await vod.movie(m[2]); return { url: vod.movieUrl(mv), ext: mv.ext }; }
+    const kids = locked(req);
+    if (m[1] === 'm') {
+      const mv = await vod.movie(m[2]);
+      if (kids && !await curator.playable('movies', mv, true)) return null;
+      return { url: vod.movieUrl(mv), ext: mv.ext };
+    }
+    if (kids) {
+      const sid = /^\d{1,12}$/.test(String(req.query.s || '')) ? String(req.query.s) : '';
+      if (!sid || !await seriesOk(req, sid)) return null;
+      const show = await vod.series(sid);
+      if (!show.seasons.some((se) => se.episodes.some((e) => e.id === m[2]))) return null;
+    }
     const ext = /^[a-z0-9]{2,5}$/i.test(req.query.ext || '') ? req.query.ext : 'mp4';
     return { url: vod.episodeUrl({ id: m[2], ext }), ext };
   };
   const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
   app.get('/vodplay/:key/direct', wrap(async (req, res) => {
     const src = await vodSource(req);
+    if (!src) return blocked(res);
     const ac = new AbortController();
     res.on('close', () => ac.abort());
     const headers = { 'User-Agent': cfg.get().userAgent };
@@ -530,6 +590,7 @@ async function start({ dataDir, port, shell }) {
   }));
   app.get('/vodplay/:key/index.m3u8', wrap(async (req, res) => {
     const src = await vodSource(req);
+    if (!src) return blocked(res);
     const s = await live.ensureVod(req.params.key, src.url);
     s.last = Date.now();
     const f = await live.waitPlaylist(s, 45000);
@@ -552,11 +613,17 @@ async function start({ dataDir, port, shell }) {
     c.source.passwordSet = !!c.source.password; c.source.password = '';
     c.webPasswordSet = !!c.webPassword; c.webPassword = '';
     c.tmdbKeySet = !!c.tmdbKey; c.tmdbKey = '';
+    c.parental = curator.parentalPublic(req);   // never the PIN hash
+    c.vodRegion = curator.region(); c.vodMainstream = curator.mainstream();
+    c.vodRegions = REGIONS; c.vodMainstreams = Object.keys(MAINSTREAM);
     res.json(c);
   });
   app.put('/api/settings', admin, wrap(async (req, res) => {
     const p = { ...req.body };
     delete p.sessionSecret; delete p.remote;   // remote access has its own admin endpoint
+    delete p.parental; delete p.vodRegions; delete p.vodMainstreams;   // parental controls need the PIN: PUT /api/parental
+    if (p.vodRegion !== undefined && !REGIONS.includes(p.vodRegion)) p.vodRegion = 'us';
+    if (p.vodMainstream !== undefined && !(p.vodMainstream in MAINSTREAM)) p.vodMainstream = 'mainstream';
     if (p.autoUpdate !== undefined) p.autoUpdate = !!p.autoUpdate;
     if (p.source && !p.source.password) delete p.source.password;      // blank = keep
     if (p.webPassword === '') delete p.webPassword;                    // blank = keep
@@ -578,7 +645,7 @@ async function start({ dataDir, port, shell }) {
     if (p.clearTmdbKey) p.tmdbKey = '';
     delete p.clearTmdbKey;
     cfg.update(p);
-    sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate(); discover.invalidate();
+    sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate(); discover.invalidate(); browse.invalidate();
     ffmpeg = findFfmpeg(cfg.get().ffmpegPath);
     if ((p.webPassword || p.webUsername !== undefined) && (principal(req) || {}).kind !== 'remote') setAuthCookie(res);   // keep the current browser logged in
     res.json({ ok: true, restartNeeded: p.port !== undefined || p.listenAll !== undefined });

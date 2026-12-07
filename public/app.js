@@ -24,11 +24,19 @@ const prefs = {
   set(k, v) { try { localStorage.setItem('ltv.' + k, v); } catch { /* private mode */ } },
 };
 
+// Parental controls: this device's unlock (from entering the PIN), sent with every request until it expires.
+const unlockToken = () => { try { const t = JSON.parse(prefs.get('unlock', 'null')); return t && t.expiresAt > Date.now() ? t.token : ''; } catch { return ''; } };
+// Sent under its pre-rename name: servers older than 2.4.0 only allow X-Luxxe-Unlock through CORS.
+// Servers from 2.4.0 also accept X-Pulse-Unlock; switch once every server has updated.
+const unlockHeaders = () => { const t = unlockToken(); return t ? { 'X-Luxxe-Unlock': t } : {}; };
+// Video elements cannot send headers: the unlock goes in the URL.
+const withUnlock = (p) => { const t = unlockToken(); return t && p && p.startsWith('/') && /^\/(vodplay|live|dl)\b/.test(p) ? p + (p.includes('?') ? '&' : '?') + 'pu=' + encodeURIComponent(t) : p; };
+
 // Every call goes through Remote: same origin on the PC, or the paired server's tunnel in the web app.
 async function api(url, opts = {}, retried = false) {
   let r;
   try {
-    r = await fetch(Remote.url(url), { ...opts, headers: { 'Content-Type': 'application/json', ...Remote.headers(), ...(opts.headers || {}) },
+    r = await fetch(Remote.url(url), { ...opts, headers: { 'Content-Type': 'application/json', ...Remote.headers(), ...unlockHeaders(), ...(opts.headers || {}) },
       body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body });
   } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your PulseTV server' : e.message); }
   if (r.status === 401) {
@@ -39,7 +47,7 @@ async function api(url, opts = {}, retried = false) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-const media = (p) => Remote.media(p);   // video sources and download links (token in the URL in the web app)
+const media = (p) => Remote.media(withUnlock(p));   // video sources and download links (token in the URL in the web app)
 
 let toastTimer;
 function toast(msg, bad) {
@@ -128,18 +136,31 @@ function renderRail() {
 }
 function markRail() {
   document.querySelectorAll('.cat').forEach((b) => b.classList.toggle('on', !cur.q && b.dataset.cat === cur.cat));
-  $('.cat.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });   // keep the active category visible in the phone strip
+  $('.cat.on')?.scrollIntoView({ block: 'nearest' });   // keep the active category visible in the rail
 }
 function setTitle() {
-  $('#paneTitle').textContent = cur.q ? 'search' : cur.cat === FAV ? 'favorites' : cur.cat;
+  const name = cur.q ? 'search' : cur.cat === FAV ? 'favorites' : cur.cat;
+  $('#catCur').textContent = cur.cat === FAV ? 'favorites' : cur.cat;
+  $('#paneTitle').textContent = name;
   $('#paneTitle').title = cur.q ? `Results for "${cur.q}"` : '';
 }
 function selectCat(name) {
   cur.cat = name; cur.q = ''; $('#gq').value = '';
   prefs.set('cat', name);
+  setCatsOpen(false);
   setTitle(); markRail(); loadGuide(true);
 }
 $('#catFind').oninput = renderRail;
+// Phones (portrait): the category list opens over the guide from the "categories" button.
+function catsOpen() { return $('#view-guide').classList.contains('cats-open'); }
+function setCatsOpen(open) {
+  if (open === catsOpen()) return;
+  $('#view-guide').classList.toggle('cats-open', open);
+  $('#catToggle').setAttribute('aria-expanded', String(open));
+  if (open) { markRail(); $('#cats').scrollTop = 0; $('.cat.on')?.scrollIntoView({ block: 'nearest' }); }
+  else if ($('#catFind').value) { $('#catFind').value = ''; renderRail(); }
+}
+$('#catToggle').onclick = () => setCatsOpen(!catsOpen());
 
 let qt;
 $('#gq').oninput = () => {
@@ -633,7 +654,7 @@ function customRange(ch, from) {
 /* ---------- keyboard (desktop speed) ---------- */
 addEventListener('keydown', (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-  if (e.key === 'Escape') { if (!$('#sheet').hidden) sheetClose(); else if (!$('#menu').hidden) closeMenu(); else if (!$('#stage').hidden) closeStage(); return; }
+  if (e.key === 'Escape') { if (!$('#sheet').hidden) sheetClose(); else if (!$('#menu').hidden) closeMenu(); else if (!$('#stage').hidden) closeStage(); else if (catsOpen()) { setCatsOpen(false); $('#catToggle').focus(); } return; }
   if (!$('#stage').hidden && !typing) {
     if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); zap(-1); }
     if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); zap(1); }
@@ -814,7 +835,7 @@ async function loadSettings() {
   Remote.paintAccount();
   const adminUser = Remote.role === 'admin';
   $('#setForm').hidden = !adminUser;
-  loadRemote(); loadUpdate();
+  loadRemote(); loadUpdate(); loadParental();
   if (!adminUser) { $('#urls').hidden = true; const sys = await api('/api/system').catch(() => null); if (sys) paintAbout(sys); return; }
   const [c, sys, tv] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/shows').catch(() => null)]);
   const opts = (sel, map, val) => { if (map) $(sel).replaceChildren(...Object.entries(map).map(([value, textContent]) => el('option', { value, textContent }))); $(sel).value = val; };
@@ -827,6 +848,7 @@ async function loadSettings() {
   $('#sPass').placeholder = c.source.passwordSet ? '(saved, leave blank to keep)' : '';
   $('#sDlDir').value = c.downloadDir; $('#sTmdb').placeholder = c.tmdbKeySet ? '(saved, leave blank to keep)' : '(not set)';
   $('#sTmdb').value = ''; $('#sClearTmdb').checked = false;
+  $('#sVodRegion').value = c.vodRegion || 'us'; $('#sVodMain').value = c.vodMainstream || 'mainstream';
   $('#sRegion').value = c.tmdbRegion || 'US'; $('#sMovieDir').value = c.movieDir || ''; $('#sMovieHrs').value = c.movieCheckHours;
   $('#sShrink').value = String(c.shrinkGB || 0);
   if (!$('#sShrink').value) { $('#sShrink').append(el('option', { value: c.shrinkGB, textContent: `Shrink to about ${c.shrinkGB} GB` })); $('#sShrink').value = String(c.shrinkGB); }
@@ -990,6 +1012,7 @@ async function saveSettings(quiet) {
     tvDir: $('#sTvDir').value.trim(), tvSeasonFolders: $('#sTvSeasonF').checked, tvNaming: $('#sTvNaming').value,
     tvMonitor: $('#sTvMonitor').value || 'all', tvNewSeasons: $('#sTvNewSeasons').value || 'all', tvSpecials: $('#sTvSpecials').checked,
     tvUnmonitorDeleted: $('#sTvUnmonDel').checked, tvCheckHours: +$('#sTvHrs').value || 3,
+    vodRegion: $('#sVodRegion').value, vodMainstream: $('#sVodMain').value,
     tmdbRegion: ($('#sRegion').value.trim() || 'US').toUpperCase(), movieDir: $('#sMovieDir').value.trim(), movieCheckHours: +$('#sMovieHrs').value || 3,
     recordDir: $('#sDir').value.trim(), recordQuality: $('#sRecQ').value, liveQuality: $('#sLiveQ').value,
     padBeforeMin: +$('#sPadB').value || 0, padAfterMin: +$('#sPadA').value || 0,
@@ -999,7 +1022,45 @@ async function saveSettings(quiet) {
   const r = await api('/api/settings', { method: 'PUT', body });
   if (!quiet) $('#setMsg').textContent = r.restartNeeded ? 'Saved. Restart the app for port/network changes.' : 'Saved.';
 }
-$('#setForm').onsubmit = async (e) => { e.preventDefault(); try { await saveSettings(); loadSettings(); } catch (err) { $('#setMsg').textContent = err.message; } };
+$('#setForm').onsubmit = async (e) => { e.preventDefault(); try { await saveSettings(); resetVodViews(); loadSettings(); } catch (err) { $('#setMsg').textContent = err.message; } };
+
+/* ---------- parental controls (settings panel; the PIN dialog and lock button are in browse.js) ---------- */
+async function loadParental() {
+  let p;
+  try { p = await api('/api/parental'); } catch { return; }
+  paintParental(p);
+  const lv = p.levels.find((l) => l.id === p.level) || p.levels[1];
+  $('#pcStatus').textContent = !p.enabled ? 'Off. Turn it on to limit movies and tv shows by rating on every device; the PIN unlocks a device for a while.'
+    : `On: ${lv.label.toLowerCase()} (${lv.ratings})${p.blockUnrated ? ', unrated titles hidden' : ''}. This device is ${p.locked ? 'locked' : 'unlocked'}.`
+      + (p.ratingsKnown ? '' : ' Add a TMDB key below: without it no title has a known rating, so everything rated is hidden.');
+  const adminUser = Remote.role === 'admin';
+  $('#pcForm').hidden = !adminUser;
+  if (!adminUser) return;
+  $('#pcLevel').replaceChildren(...p.levels.map((l) => el('option', { value: l.id, textContent: `${l.label} · ${l.ratings}` })));
+  $('#pcOn').checked = p.enabled; $('#pcLevel').value = p.level; $('#pcUnrated').checked = p.blockUnrated; $('#pcHours').value = p.relockHours;
+  $('#pcNew').value = ''; $('#pcCur').value = '';
+  $('#pcCurL').hidden = !p.pinSet; $('#pcReset').hidden = !p.pinSet; $('#pcLockAll').hidden = !p.enabled;
+  $('#pcNew').placeholder = p.pinSet ? 'leave blank to keep' : 'choose a PIN';
+}
+async function savePc(body, done) {
+  $('#pcMsg').textContent = '';
+  try {
+    const p = await api('/api/parental', { method: 'PUT', body: { pin: $('#pcCur').value, ...body } });
+    $('#pcMsg').textContent = done || 'Saved.';
+    if (p.locked) Parental.forget();
+    resetVodViews(); loadParental();
+  } catch (e) { $('#pcMsg').textContent = '✘ ' + e.message; }
+}
+$('#pcForm').onsubmit = (e) => {
+  e.preventDefault();
+  savePc({ enabled: $('#pcOn').checked, level: $('#pcLevel').value, blockUnrated: $('#pcUnrated').checked, relockHours: +$('#pcHours').value || 4, newPin: $('#pcNew').value.trim() });
+};
+$('#pcLockAll').onclick = () => savePc({ lockAll: true }, 'Every device is locked again; each needs the PIN to unlock.');
+$('#pcReset').onclick = async () => {
+  if (!confirm('Forgot the PIN? This turns parental controls off and clears the PIN. It only works on the server PC itself.')) return;
+  try { await api('/api/parental/reset', { method: 'POST' }); Parental.forget(); $('#pcMsg').textContent = 'PIN cleared and parental controls turned off. Choose a new PIN to turn them back on.'; resetVodViews(); loadParental(); }
+  catch (e) { $('#pcMsg').textContent = '✘ ' + e.message; }
+};
 
 /* ============================================================
    INSTALL AS AN APP (PWA)
