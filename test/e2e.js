@@ -137,10 +137,11 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(again.status === 200 && (await again.text()).includes('seg_'), 'the next try plays once a connection is free');
   const so = cu.items[0];
   mock.timeshift.length = 0;
-  // "Up to the present" is measured when the server handles the request, so allow for a minute passing meanwhile.
+  // The server reads the clock while handling the request: a minute can tick over before the test reads it again.
   const soBefore = Math.ceil((Date.now() - so.start) / 60000);
   const sor = await fetch(`${base}/catchup/1/${so.start}/${so.end}/index.m3u8`);
-  const soAfter = Math.ceil((Date.now() - so.start) / 60000), soMin = mock.timeshift[0] && mock.timeshift[0].minutes;
+  const soAfter = Math.ceil((Date.now() - so.start) / 60000);
+  const soMin = mock.timeshift[0] && mock.timeshift[0].minutes;
   ok(sor.status === 200 && soMin >= soBefore && soMin <= soAfter, `start over: replays the programme on now up to the present (${soMin} min)`);
 
   // record from the archive
