@@ -1,5 +1,5 @@
 'use strict';
-// A tiny stand-in for the Firebase services LuxxeTV uses, for the end-to-end tests:
+// A tiny stand-in for the Firebase services PulseTV uses, for the end-to-end tests:
 //   website:   /__/firebase/init.json, /downloads/server/latest.yml
 //   identity:  /v1/accounts:signUp (anonymous)     token: /v1/token (refresh)
 //   firestore: /v1/projects/<p>/databases/(default)/documents/<path>  GET / PATCH / DELETE
@@ -8,7 +8,7 @@
 const http = require('http');
 const crypto = require('crypto');
 
-const PROJECT = 'luxxe-test';
+const PROJECT = 'pulse-test';
 
 function startMockFirebase(port = 0) {
   const docs = new Map();             // path -> { fields, updateTime }

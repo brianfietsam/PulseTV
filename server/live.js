@@ -20,7 +20,7 @@ class Live {
     this.cfg = cfg; this.sources = sources; this.getFfmpeg = getFfmpeg;
     // One temp folder per server install, so two servers on one machine never share stream files.
     const key = dataDir ? '-' + require('crypto').createHash('sha1').update(path.resolve(dataDir)).digest('hex').slice(0, 8) : '';
-    this.root = path.join(os.tmpdir(), 'luxxetv-live' + key);
+    this.root = path.join(os.tmpdir(), 'pulsetv-live' + key);
     this.sessions = new Map();
     this.vod = new Map();
     fs.rmSync(this.root, { recursive: true, force: true });

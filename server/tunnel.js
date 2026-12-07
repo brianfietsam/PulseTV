@@ -1,4 +1,5 @@
 'use strict';
+require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
 // Gives the server a public https:// address so the web app on Firebase Hosting can reach it from
 // anywhere (a page served over https cannot call a plain http:// LAN address).
 //
@@ -75,7 +76,7 @@ class Tunnel extends EventEmitter {
   settings() { return this.cfg.get().remote || {}; }
   provider() {
     // Unset = a Cloudflare quick tunnel once the server is linked to a website, otherwise LAN only.
-    const p = process.env.LUXXETV_TUNNEL || this.settings().tunnel || this.defaultProvider();
+    const p = process.env.PULSETV_TUNNEL || this.settings().tunnel || this.defaultProvider();
     return PROVIDERS.includes(p) ? p : 'none';
   }
   status() { return { ...this.st }; }
@@ -162,7 +163,7 @@ class Tunnel extends EventEmitter {
     const asset = cloudflaredAsset();
     if (!asset) throw new Error('Install cloudflared (on a Mac: brew install cloudflared), then try again');
     this.set({ detail: 'downloading cloudflared…' });
-    const base = process.env.LUXXETV_CLOUDFLARED_BASE || 'https://github.com/cloudflare/cloudflared/releases/latest/download';
+    const base = process.env.PULSETV_CLOUDFLARED_BASE || 'https://github.com/cloudflare/cloudflared/releases/latest/download';
     const r = await fetch(`${base}/${asset}`, { redirect: 'follow' });
     if (!r.ok) throw new Error(`Could not download cloudflared (HTTP ${r.status})`);
     const buf = Buffer.from(await r.arrayBuffer());
@@ -251,7 +252,7 @@ class Tunnel extends EventEmitter {
   // ---- health: the public address must reach this very server ----
   _watch(gen) {
     clearInterval(this.checkTimer);
-    if (process.env.LUXXETV_TUNNEL_NOCHECK) return;
+    if (process.env.PULSETV_TUNNEL_NOCHECK) return;
     this.checkTimer = setInterval(() => this.check(gen).catch(() => {}), CHECK_EVERY);
     this.checkTimer.unref();
   }

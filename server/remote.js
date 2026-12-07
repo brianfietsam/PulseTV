@@ -1,5 +1,6 @@
 'use strict';
-// Cloud link: lets the LuxxeTV web app on Firebase Hosting find and control this server.
+require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
+// Cloud link: lets the PulseTV web app on Firebase Hosting find and control this server.
 //
 // Firestore is only a directory. Trust is decided here, on the server:
 //   servers/{serverId}             written by this server (its anonymous Firebase identity): name,
@@ -45,7 +46,7 @@ function explainCloudError(e) {
   if (/API key not valid|API_KEY_INVALID|INVALID_API_KEY/i.test(m)) return 'The Firebase API key of the web app was rejected. Check the web app address, and the API key restrictions in Google Cloud → APIs & Services → Credentials.';
   if (/identitytoolkit|Identity Toolkit API has not been used|SERVICE_DISABLED/i.test(m)) return `Firebase Authentication is not set up for this project. In the ${fc} open Authentication → Get started, then press "check again".`;
   if (/The database \(default\) does not exist|database.*not.*exist/i.test(m)) return `There is no Firestore database yet. In the ${fc} open Firestore Database → Create database, then press "check again".`;
-  if (/Missing or insufficient permissions|PERMISSION_DENIED/i.test(m)) return 'Firestore refused the server. The security rules are probably not deployed yet: run the Release LuxxeTV workflow, then press "check again".';
+  if (/Missing or insufficient permissions|PERMISSION_DENIED/i.test(m)) return 'Firestore refused the server. The security rules are probably not deployed yet: run the Release PulseTV workflow, then press "check again".';
   if (/timed out|fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET/i.test(m)) return `Cannot reach Firebase (${m}). Check this PC's internet connection.`;
   return m;
 }
@@ -75,7 +76,7 @@ class Remote {
 
   settings() { return this.cfg.get().remote || {}; }
   website() {
-    let w = String(this.settings().website || process.env.LUXXETV_WEBSITE || this.defaultWebsite() || '').trim().replace(/\/+$/, '');
+    let w = String(this.settings().website || process.env.PULSETV_WEBSITE || this.defaultWebsite() || '').trim().replace(/\/+$/, '');
     if (w && !/^https?:\/\//i.test(w)) w = 'https://' + w;
     return w;
   }
@@ -117,7 +118,7 @@ class Remote {
 
   async _connect() {
     const website = this.website();
-    if (!website) throw Object.assign(new Error('No website configured: set the LuxxeTV web app address under remote access'), { off: true });
+    if (!website) throw Object.assign(new Error('No website configured: set the PulseTV web app address under remote access'), { off: true });
     if (this.store && this.connectedTo === website) return;
     let conf = null;
     try {
@@ -189,7 +190,7 @@ class Remote {
     this.pairing = { code: newCode(), role, expiresAt: Date.now() + CODE_TTL, attempts: 0 };
     await this._writePairing();
     await this.sync();
-    if (this.st.state !== 'online') throw Object.assign(new Error(this.st.error || 'Not linked to LuxxeTV cloud'), { status: 503 });
+    if (this.st.state !== 'online') throw Object.assign(new Error(this.st.error || 'Not linked to PulseTV cloud'), { status: 503 });
     return this.status().pairing;
   }
   async _writePairing() {
@@ -204,7 +205,7 @@ class Remote {
 
   // ---- challenge / grant ----
   challenge() {
-    if (!this.serverId() || !this.store) throw Object.assign(new Error('This server is not linked to LuxxeTV cloud yet'), { status: 503 });
+    if (!this.serverId() || !this.store) throw Object.assign(new Error('This server is not linked to PulseTV cloud yet'), { status: 503 });
     const now = Date.now();
     for (const [k, v] of this.nonces) if (v < now) this.nonces.delete(k);
     // Bounded: drop the oldest instead of refusing, so a flood of challenges cannot lock real users out.
@@ -228,7 +229,7 @@ class Remote {
     this.nonces.delete(nonce);   // single use
     await this._connect();
     const g = await this.store.get(`users/${uid}/grants/${this.serverId()}`);
-    if (!g || !eq(g.nonce || '', nonce) || !(g.expiresAt > Date.now())) throw Object.assign(new Error('Could not confirm your account with LuxxeTV cloud'), { status: 401 });
+    if (!g || !eq(g.nonce || '', nonce) || !(g.expiresAt > Date.now())) throw Object.assign(new Error('Could not confirm your account with PulseTV cloud'), { status: 401 });
     return g;
   }
 

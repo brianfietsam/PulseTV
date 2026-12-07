@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "LuxxeTV",
-  "short_name": "LuxxeTV",
+  "name": "PulseTV",
+  "short_name": "PulseTV",
   "description": "Live TV, movies and recordings from your PC",
   "start_url": "/",
   "scope": "/",

@@ -1,9 +1,9 @@
 {
-  "name": "luxxetv-firebase",
+  "name": "pulsetv-firebase",
   "private": true,
-  "description": "Firestore security rules tests for the LuxxeTV cloud directory (run against the Firestore emulator)",
+  "description": "Firestore security rules tests for the PulseTV cloud directory (run against the Firestore emulator)",
   "scripts": {
-    "test:rules": "firebase emulators:exec --only firestore --project demo-luxxetv \"node test/rules.test.js\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-pulsetv \"node test/rules.test.js\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

@@ -4,21 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>LuxxeTV</title>
+<title>PulseTV</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#171c24">
-<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="apple-mobile-web-app-title" content="LuxxeTV">
+<meta name="apple-mobile-web-app-title" content="PulseTV">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header id="top">
-  <h1 class="brand">Luxxe<span>TV</span></h1>
+  <h1 class="brand"><svg class="mark" viewBox="0 0 107 63" aria-hidden="true"><rect x="2.5" y="2.5" width="102" height="58" rx="3" fill="none" stroke="currentColor" stroke-width="5"/><rect x="10" y="10" width="47.71" height="12" class="now"/><rect x="61.21" y="10" width="35.79" height="12" class="later"/><rect x="10" y="25.5" width="59.64" height="12" class="now"/><rect x="73.14" y="25.5" width="23.86" height="12" class="later"/><rect x="10" y="41" width="22.86" height="12" class="now"/><rect x="36.36" y="41" width="34.29" height="12" class="later"/><rect x="74.14" y="41" width="22.86" height="12" class="later"/></svg><span class="word">Pulse<span>TV</span></span></h1>
   <nav id="pivot" aria-label="Sections">
     <button data-view="guide" class="on">guide</button>
     <button data-view="movies">movies</button>
@@ -297,7 +300,7 @@
     <div id="install" class="panel" hidden>
       <h2>install app</h2>
       <p id="installHelp" class="muted"></p>
-      <button type="button" id="installBtn" class="solid" hidden>install LuxxeTV</button>
+      <button type="button" id="installBtn" class="solid" hidden>install PulseTV</button>
     </div>
     <div id="account" class="panel" hidden>
       <h2>your account</h2>
@@ -310,7 +313,7 @@
     </div>
     <div id="remotePanel" class="panel" hidden>
       <h2>remote access</h2>
-      <p class="muted">Open LuxxeTV from anywhere at the web app address below. This server keeps a secure tunnel open and shows up in the web app once you pair your account with a code.</p>
+      <p class="muted">Open PulseTV from anywhere at the web app address below. This server keeps a secure tunnel open and shows up in the web app once you pair your account with a code.</p>
       <div id="rmStatus" class="status"></div>
       <h2>pair a device or account</h2>
       <p class="muted">Make a code, then in the web app sign in and enter it. Codes work once and expire after 15 minutes.</p>
@@ -341,7 +344,7 @@
           <select id="rmTs"><option value="funnel">Funnel: reachable from the internet (works in the web app on any device)</option><option value="serve">Serve: only devices signed in to your tailnet</option></select>
         </label>
         <label>Server name (shown in the web app) <input id="rmName" maxlength="80"></label>
-        <label>LuxxeTV web app address <input id="rmSite" inputmode="url" placeholder="https://your-project.web.app"></label>
+        <label>PulseTV web app address <input id="rmSite" inputmode="url" placeholder="https://your-project.web.app"></label>
         <div class="row wrap"><button class="solid">save connection</button><button type="button" id="rmRestart">restart tunnel</button></div>
         <p id="rmMsg" class="muted"></p>
       </form>
@@ -405,11 +408,11 @@
 <!-- ============ CLOUD SIGN-IN (web app on Firebase Hosting) ============ -->
 <div id="cloud" hidden>
   <div class="cl-in">
-    <h1 class="brand">Luxxe<span>TV</span></h1>
+    <h1 class="brand"><svg class="mark" viewBox="0 0 107 63" aria-hidden="true"><rect x="2.5" y="2.5" width="102" height="58" rx="3" fill="none" stroke="currentColor" stroke-width="5"/><rect x="10" y="10" width="47.71" height="12" class="now"/><rect x="61.21" y="10" width="35.79" height="12" class="later"/><rect x="10" y="25.5" width="59.64" height="12" class="now"/><rect x="73.14" y="25.5" width="23.86" height="12" class="later"/><rect x="10" y="41" width="22.86" height="12" class="now"/><rect x="36.36" y="41" width="34.29" height="12" class="later"/><rect x="74.14" y="41" width="22.86" height="12" class="later"/></svg><span class="word">Pulse<span>TV</span></span></h1>
     <section id="clLoading"><p class="muted">Loading…</p></section>
     <section id="clSignin" hidden>
       <h2 class="display">sign in</h2>
-      <p class="muted">Sign in to reach your LuxxeTV server from anywhere.</p>
+      <p class="muted">Sign in to reach your PulseTV server from anywhere.</p>
       <button type="button" id="clGoogle" class="solid">continue with Google</button>
       <form id="clEmailForm">
         <input id="clEmail" type="email" placeholder="email" autocomplete="email" aria-label="Email">
@@ -426,8 +429,8 @@
     <section id="clPair" hidden>
       <h2 class="display">pair</h2>
       <ol class="steps">
-        <li>Install LuxxeTV Server on the PC that records: <span id="clDownload"></span></li>
-        <li>On that PC open LuxxeTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>Generate Pairing Code</i>.</li>
+        <li>Install PulseTV Server on the PC that records: <span id="clDownload"></span></li>
+        <li>On that PC open PulseTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>Generate Pairing Code</i>.</li>
         <li>Enter the code here.</li>
       </ol>
       <form id="clPairForm">

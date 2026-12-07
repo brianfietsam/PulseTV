@@ -1,25 +1,25 @@
-# Deploying LuxxeTV
+# Deploying PulseTV
 
-LuxxeTV uses **one Firebase project**. Nothing deploys automatically: pushes only test and build.
+PulseTV uses **one Firebase project**. Nothing deploys automatically: pushes only test and build.
 
 | Workflow | When | What |
 |---|---|---|
 | **CI** | every pull request and every push to `main` | server tests, remote-access tests, the web app in Chromium, Firestore rules on the emulator, a Windows installer build. Deploys nothing. |
-| **Release LuxxeTV** | manually (type `RELEASE`) | runs CI again on the chosen branch → builds the Windows server installer → builds the web app with that installer and its update feed → deploys Hosting + Firestore rules → smoke-tests the live site |
+| **Release PulseTV** | manually (type `RELEASE`) | runs CI again on the chosen branch → builds the Windows server installer → builds the web app with that installer and its update feed → deploys Hosting + Firestore rules → smoke-tests the live site |
 
 After a release, installed servers find the new `latest.yml` on the site and update themselves when idle (within ~4 hours, or right away with *Settings → updates → check now*).
 
 ## One-time setup
 
 ### 1. Firebase project
-Create a project in the [Firebase console](https://console.firebase.google.com/), e.g. `luxxetv`:
+Create a project in the [Firebase console](https://console.firebase.google.com/), e.g. `pulsetv`:
 
 1. **Hosting:** *Build → Hosting → Get started*. The default site `https://<project>.web.app` is used.
 2. **Firestore:** *Build → Firestore Database → Create database* (production mode, any region). Each release uploads the rules in `firebase/firestore.rules`.
 3. **Authentication:** *Build → Authentication → Get started → Sign-in method*, and enable:
    - **Google** (for people)
    - **Email/Password** (for people, optional)
-   - **Anonymous** (required: each LuxxeTV server signs in anonymously, and its account id is its server id)
+   - **Anonymous** (required: each PulseTV server signs in anonymously, and its account id is its server id)
 4. *Authentication → Settings → Authorised domains*: `<project>.web.app` and `<project>.firebaseapp.com` are there by default. Add your custom domain if you use one.
 5. Optional, recommended: let Firestore delete expired pairing codes and grants on its own.
    ```bash
@@ -40,9 +40,9 @@ Go to *Settings → Secrets and variables → Actions*:
 
 | Kind | Name | Value |
 |---|---|---|
-| Variable | `FIREBASE_PROJECT` | e.g. `luxxetv` |
+| Variable | `FIREBASE_PROJECT` | e.g. `pulsetv` |
 | Secret | `FIREBASE_SERVICE_ACCOUNT` | the JSON key |
-| Variable (optional) | `LUXXETV_WEBSITE` | a custom domain, if the site is not `https://<project>.web.app` |
+| Variable (optional) | `PULSETV_WEBSITE` | a custom domain, if the site is not `https://<project>.web.app` |
 
 Optional: under *Settings → Environments → production*, add required reviewers. A release then waits for approval before it deploys.
 
@@ -52,7 +52,7 @@ Optional: under *Settings → Environments → production*, add required reviewe
    - MINOR for features
    - MAJOR for breaking changes
 2. Merge to `main`. CI runs; nothing is deployed.
-3. To release, go to Actions → **Release LuxxeTV** → *Run workflow*:
+3. To release, go to Actions → **Release PulseTV** → *Run workflow*:
    - Under *Use workflow from*, choose `main`.
    - Type `RELEASE`.
 
@@ -65,7 +65,7 @@ dist-web/                       (scripts/build-web.js)
   vendor/hls.min.js
   version.json                  version, commit, build date, environment
   downloads/server/
-    LuxxeTV-Server-Setup-X.Y.Z.exe(.blockmap)
+    PulseTV-Server-Setup-X.Y.Z.exe(.blockmap)
     latest.yml                  update feed read by installed servers (electron-updater)
 firebase/firestore.rules        directory security rules
 ```
@@ -78,4 +78,4 @@ The installer is not code-signed, so Windows SmartScreen warns on the first inst
 npm run build:web
 cd firebase && npx firebase-tools serve --only hosting --project <project>   # serves dist-web with /__/firebase/init.json
 ```
-To point a server at the live site, run `LUXXETV_WEBSITE=https://<project>.web.app npm run serve`.
+To point a server at the live site, run `PULSETV_WEBSITE=https://<project>.web.app npm run serve`.

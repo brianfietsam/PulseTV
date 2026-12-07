@@ -1,5 +1,5 @@
 'use strict';
-// End-to-end: mock provider -> LuxxeTV server -> record 12s -> live HLS -> verify output with ffprobe-ish checks.
+// End-to-end: mock provider -> PulseTV server -> record 12s -> live HLS -> verify output with ffprobe-ish checks.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -7,7 +7,7 @@ const { spawnSync } = require('child_process');
 const { startMock, FILE_SIZE, fileByte } = require('./mock-xtream');
 const { parseVodName, findMatch } = require('../server/vod');
 const { parseProbe, plan } = require('../server/shrink');
-process.env.LUXXETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
+process.env.PULSETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
 const { start } = require('../server');
 const { findFfmpeg } = require('../server/ffmpeg');
 

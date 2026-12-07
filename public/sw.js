@@ -1,7 +1,7 @@
 'use strict';
-// Makes LuxxeTV installable and shows a friendly page when the PC cannot be reached.
+// Makes PulseTV installable and shows a friendly page when the PC cannot be reached.
 // Nothing else is cached: the app always loads fresh from the PC, so updates show up at once.
-const CACHE = 'luxxetv-offline-v1';
+const CACHE = 'pulsetv-offline-v1';
 const OFFLINE = '/offline.html';
 const KEEP = [OFFLINE, '/icons/icon-192.png'];
 const STREAMS = /^\/(api|live|rec|dl|vodplay|catchup|downloads|__)(\/|$)/;   // video, downloads, installers, Firebase and data go straight to the network
