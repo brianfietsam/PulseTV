@@ -15,7 +15,7 @@ Most changes are web app changes, and they need nothing on the TV. Bump `android
 ## Install on a TV (first time)
 1. On the TV, install **Downloader** (by AFTVnews) from the Play Store / Amazon Appstore.
 2. Allow Downloader to install apps when it asks (Settings → Apps → Security & restrictions → Unknown sources → Downloader).
-3. In Downloader, enter **`<your site>/tv`** (for example `luxxetv-b537e.web.app/tv`) and install.
+3. In Downloader, enter **`<your site>/tv`** (for example `primetv.party/tv`) and install.
 4. Open **PulseTV** from the home screen (it has its own banner in the Apps row).
 
 The first time the app updates itself, Android asks you to allow *PulseTV* to install apps. The app's dialog opens that setting for you. Allow it once.
@@ -78,7 +78,7 @@ cd android
 adb connect <tv-ip> && adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 - The debug build is *PulseTV (dev)*, package `com.pulsetv.tv.debug`. It installs next to the released app and never updates itself.
-- It opens `https://luxxetv-b537e.web.app` unless you build with `PULSETV_WEBSITE=https://…` (or `-PpulsetvWebsite=…`).
+- It opens `https://primetv.party` unless you build with `PULSETV_WEBSITE=https://…` (or `-PpulsetvWebsite=…`).
 - Try TV mode in a desktop browser with `<site>/?tv=1` (arrow keys = D-pad, Esc = Back); `?tv=0` turns it off.
 - Debug builds allow `chrome://inspect` on the TV's web view.
 - CI (`.github/workflows/ci.yml`, job *Android TV app*) runs the unit tests and lint, builds both variants, checks the APK's manifest, and keeps the debug APK as a workflow artifact for 14 days.

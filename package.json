@@ -1,6 +1,6 @@
 {
   "name": "pulsetv",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "PulseTV Server - records and serves your IPTV, controlled from the PulseTV web app",
   "main": "electron/main.js",
   "scripts": {
