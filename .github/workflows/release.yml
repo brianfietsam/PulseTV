@@ -13,7 +13,7 @@ name: Release PulseTV
 # Repository settings (Settings → Secrets and variables → Actions):
 #   variable FIREBASE_PROJECT           e.g. pulsetv
 #   secret   FIREBASE_SERVICE_ACCOUNT   service-account JSON key for that project
-#   optional variable PULSETV_WEBSITE   custom domain (default https://<project>.web.app; PULSETV_WEBSITE still works)
+#   optional variable PULSETV_WEBSITE   custom domain (default https://<project>.web.app; LUXXETV_WEBSITE still works)
 #   secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #     sign the Android TV app (docs/ANDROID_TV.md). Without them the release publishes no TV app.
 # See docs/DEPLOY.md. Add required reviewers to the "production" environment for an approval step.
@@ -49,7 +49,7 @@ jobs:
         env:
           CONFIRM: ${{ inputs.confirm }}
           PROJECT: ${{ vars.FIREBASE_PROJECT }}
-          WEB: ${{ vars.PULSETV_WEBSITE || vars.PULSETV_WEBSITE }}
+          WEB: ${{ vars.PULSETV_WEBSITE || vars.LUXXETV_WEBSITE }}
           HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
           HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         run: |
