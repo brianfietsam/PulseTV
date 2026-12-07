@@ -1,6 +1,6 @@
 'use strict';
-// Xtream VOD: movie + TV-series catalogs, series episode lists, stream URLs, box-office enrichment (TMDB),
-// and matching the movie library against TMDB movies for the release lists and watchlist.
+// Xtream VOD: movie + TV-series catalogs, series episode lists, stream URLs, TMDB facts (box office, votes, countries,
+// US rating) used by the region / mainstream / parental filters (server/curate.js), and matching the movie library against TMDB movies for the release lists and watchlist.
 const fs = require('fs');
 const path = require('path');
 
@@ -82,65 +82,134 @@ function findMatch(movie, vodItems) {
   return best;
 }
 
-class BoxOffice {
+const META_TTL = 30 * 86400 * 1000;   // TMDB facts (votes, countries, rating) are re-read after a month
+
+// TMDB facts for provider titles: box office, how well known (votes), where from (countries, language) and the US rating.
+// ids: provider key ("m<streamId>" / "s<seriesId>") -> { t: tmdb id or 0 when TMDB does not know it, at }
+// info: "movie:<tmdbId>" / "tv:<tmdbId>" -> { rev, votes, pop, lang, cc: [...], cert, adult, poster, backdrop, overview, at }
+class Meta {
   constructor({ tmdb, dataDir }) {
     this.tmdb = tmdb;
-    this.file = path.join(dataDir, 'boxoffice.json');
-    this.map = {};
-    try { this.map = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* first run */ }
+    this.file = path.join(dataDir, 'tmdb-meta.json');
+    this.ids = {}; this.info = {};
+    try { const c = JSON.parse(fs.readFileSync(this.file, 'utf8')); this.ids = c.ids || {}; this.info = c.info || {}; } catch { /* first run */ }
     this.queue = []; this.queued = new Set(); this.running = 0; this.saveT = null;
+    this.inflight = new Map();
     this.stats = { done: 0, failed: 0, lastError: '' };
   }
 
   enabled() { return this.tmdb.configured(); }
-  gross(key) { const e = this.map[key]; return e && e.rev > 0 ? e.rev : null; }
-  known(key) { const e = this.map[key]; return !!e && (e.rev > 0 || Date.now() - e.at < BO_RETRY); }
-  pending() { return this.queue.length + this.running; }
+  static key(kind, id) { return (kind === 'series' ? 's' : 'm') + id; }
+  static type(kind) { return kind === 'series' ? 'tv' : 'movie'; }
 
-  // How many of these still need a lookup.
-  unknown(movies) { let n = 0; for (const m of movies) if (!this.known('m' + m.id)) n++; return n; }
+  _idFresh(r) { return r && (r.t ? Date.now() - r.at < META_TTL : Date.now() - r.at < BO_RETRY); }
+  _infoFresh(i) { return i && Date.now() - i.at < META_TTL; }
+
+  // TMDB facts for a provider title: an object, null (TMDB does not know it) or undefined (not looked up yet).
+  get(kind, item) {
+    const r = this.ids[Meta.key(kind, item.id)];
+    if (!this._idFresh(r)) return undefined;
+    if (!r.t) return null;
+    const i = this.info[Meta.type(kind) + ':' + r.t];
+    return this._infoFresh(i) ? i : undefined;
+  }
+  byTmdb(kind, tid) { const i = this.info[Meta.type(kind) + ':' + tid]; return this._infoFresh(i) ? i : undefined; }
+  gross(item) { const m = this.get('movies', item); return m && m.rev > 0 ? m.rev : null; }
+  known(kind, item) { return this.get(kind, item) !== undefined; }
+  pending() { return this.queue.length + this.running; }
+  unknown(kind, items) { let n = 0; for (const it of items) if (!this.known(kind, it)) n++; return n; }
+
+  // A provider title matched to a TMDB title some other way (the discovery and browse lists).
+  link(kind, item, tid) {
+    const k = Meta.key(kind, item.id), r = this.ids[k];
+    if (r && r.t === +tid && this._idFresh(r)) return;
+    this.ids[k] = { t: +tid, at: Date.now() };
+    this._save();
+  }
 
   // Whatever the user is looking at goes to the front of the line; older, bigger requests wait behind it.
-  enqueue(movies) {
+  enqueue(kind, items) {
     if (!this.enabled()) return;
-    const fresh = movies.filter((m) => !this.known('m' + m.id) && !this.queued.has('r' + m.id));   // r = running
-    const ids = new Set(fresh.map((m) => m.id));
-    this.queue = [...fresh, ...this.queue.filter((m) => !ids.has(m.id))];
+    const fresh = items.filter((it) => !this.known(kind, it) && !this.queued.has(Meta.key(kind, it.id))).map((it) => ({ kind, it }));
+    const keys = new Set(fresh.map((x) => Meta.key(kind, x.it.id)));
+    this.queue = [...fresh, ...this.queue.filter((x) => !keys.has(Meta.key(x.kind, x.it.id)))];
     this._pump();
   }
 
   _pump() {
     while (this.running < 12 && this.queue.length) {
-      const m = this.queue.shift();
-      this.running++; this.queued.add('r' + m.id);
-      this._lookup(m).catch((e) => {
-        this.stats.failed++; this.stats.lastError = e.message;
-        this.map['m' + m.id] = { rev: 0, at: Date.now() - BO_RETRY + 300000 };   // failed: leave it alone for 5 minutes
-      })
-        .finally(() => { this.running--; this.queued.delete('r' + m.id); this._save(); this._pump(); });
+      const { kind, it } = this.queue.shift();
+      const k = Meta.key(kind, it.id);
+      this.running++; this.queued.add(k);
+      this.lookupNow(kind, it).catch(() => {})
+        .finally(() => { this.running--; this.queued.delete(k); this._pump(); });
     }
   }
 
-  async _lookup(m) {
-    let tmdb = m.tmdb;
-    if (!tmdb) {
-      const { title, year } = cleanTitle(m.name);
-      if (!title) return void (this.map['m' + m.id] = { rev: 0, at: Date.now() });
-      const r = await this.tmdb.find('/search/movie', { query: title, ...(year || m.year ? { year: year || m.year } : {}) });
-      const hit = r && r.results && r.results[0];
-      tmdb = hit && hit.id;
+  // Look one title up now (shared with any lookup of it already running).
+  lookupNow(kind, it) {
+    const k = Meta.key(kind, it.id);
+    if (this.known(kind, it)) return Promise.resolve(this.get(kind, it));
+    if (!this.inflight.has(k)) {
+      this.inflight.set(k, this._lookup(kind, it).catch((e) => {
+        this.stats.failed++; this.stats.lastError = e.message;
+        if (e.status !== 401) this.ids[k] = { t: 0, at: Date.now() - BO_RETRY + 300000 };   // failed: leave it alone for 5 minutes
+        throw e;
+      }).finally(() => { this.inflight.delete(k); this._save(); }));
     }
-    let rev = 0;
-    if (tmdb) { const d = await this.tmdb.find('/movie/' + encodeURIComponent(tmdb)); rev = d ? num(d.revenue) : 0; }
-    this.map['m' + m.id] = { rev, at: Date.now() };
+    return this.inflight.get(k);
+  }
+
+  async _lookup(kind, it) {
+    const k = Meta.key(kind, it.id), type = Meta.type(kind);
+    let tid = this._idFresh(this.ids[k]) ? this.ids[k].t : (it.tmdb && +it.tmdb) || 0;
+    if (!tid) {
+      const { title, year } = cleanTitle(it.name);
+      const q = title || it.title;
+      if (!q) { this.ids[k] = { t: 0, at: Date.now() }; return null; }
+      const y = year || it.year;
+      const r = await this.tmdb.find('/search/' + type, { query: q, include_adult: 'false', ...(y ? { [kind === 'series' ? 'first_air_date_year' : 'year']: String(y) } : {}) });
+      const hit = r && r.results && r.results[0];
+      tid = (hit && hit.id) || 0;
+    }
+    this.ids[k] = { t: tid, at: Date.now() };
+    if (!tid) return null;
+    const info = await this.details(kind, tid);
+    if (!info) this.ids[k] = { t: 0, at: Date.now() };
     this.stats.done++;
+    return info;
+  }
+
+  // TMDB facts by TMDB id (cached for a month). null when TMDB has no such title.
+  async details(kind, tid) {
+    const type = Meta.type(kind), ik = type + ':' + tid;
+    const hit = this.info[ik];
+    if (this._infoFresh(hit)) return hit;
+    const d = await this.tmdb.find(`/${type}/${encodeURIComponent(tid)}`, { append_to_response: type === 'tv' ? 'content_ratings' : 'release_dates' });
+    if (!d) { delete this.info[ik]; return null; }
+    let cert = '';
+    if (type === 'tv') {
+      const us = ((d.content_ratings && d.content_ratings.results) || []).find((r) => r.iso_3166_1 === 'US');
+      cert = (us && us.rating) || '';
+    } else {
+      const us = ((d.release_dates && d.release_dates.results) || []).find((r) => r.iso_3166_1 === 'US');
+      const rows = ((us && us.release_dates) || []).filter((r) => r.certification);
+      cert = ((rows.find((r) => r.type === 3) || rows[0]) || {}).certification || '';
+    }
+    const cc = [...new Set([...(d.origin_country || []), ...((d.production_countries || []).map((c) => c.iso_3166_1))].filter(Boolean))];
+    const v = { rev: num(d.revenue), votes: num(d.vote_count), pop: Math.round(num(d.popularity)), lang: d.original_language || '', cc,
+      cert: String(cert).trim().toUpperCase(), adult: !!d.adult, poster: d.poster_path || '', backdrop: d.backdrop_path || '',
+      overview: String(d.overview || '').slice(0, 400), at: Date.now() };
+    this.info[ik] = v;
+    this._save();
+    return v;
   }
 
   _save() {
     if (this.saveT) return;
     this.saveT = setTimeout(() => {
       this.saveT = null;
-      try { fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.map)); fs.renameSync(this.file + '.tmp', this.file); } catch { /* ignore */ }
+      try { fs.writeFileSync(this.file + '.tmp', JSON.stringify({ ids: this.ids, info: this.info })); fs.renameSync(this.file + '.tmp', this.file); } catch { /* ignore */ }
     }, 2000);
     this.saveT.unref();
   }
@@ -152,7 +221,8 @@ class Vod {
     this.mem = {};
     this.loading = new Map();
     this.info = new Map();
-    this.box = new BoxOffice({ tmdb, dataDir });
+    this.meta = new Meta({ tmdb, dataDir });
+    this.curator = null;   // set by the server (server/curate.js)
   }
 
   _requireXtream() {
@@ -242,27 +312,33 @@ class Vod {
   }
 
   // all: include hidden ones (flagged), for the show / hide panel.
-  async categories(kind, all = false) {
+  // Each category says where it is from (region) and whether the region filter or parental controls leave it out (blocked).
+  async categories(kind, all = false, locked = false) {
     const d = await this.ensure(kind);
     const counts = new Map(), hidden = this.hidden(kind);
     d.items.forEach((i) => counts.set(i.cat, (counts.get(i.cat) || 0) + 1));
     const cats = d.categories.some((c) => c.name === 'Uncategorized') ? d.categories : [...d.categories, { id: '', name: 'Uncategorized' }];
-    return cats.map((c) => ({ ...c, count: counts.get(c.name) || 0, hidden: hidden.has(c.name) })).filter((c) => c.count && (all || !c.hidden));
+    const C = this.curator;
+    return cats.map((c) => ({ ...c, count: counts.get(c.name) || 0, hidden: hidden.has(c.name),
+      region: C ? C.catRegion(c.name) : 'unknown', blocked: C ? !C.catAllowed(c.name, locked) : false }))
+      .filter((c) => c.count && (all ? !(locked && c.blocked) : !c.hidden && !c.blocked));
   }
 
-  async query({ kind, cat, q, sort, offset = 0, limit = 60 }) {
+  // locked: parental controls apply to this request.
+  async query({ kind, cat, q, sort, offset = 0, limit = 60, locked = false }) {
     const d = await this.ensure(kind);
     const needle = (q || '').toLowerCase().trim();
     const hidden = this.hidden(kind);   // an explicitly picked category is shown even if hidden
-    let list = [];
+    const C = this.curator, isMovies = kind === 'movies';
+    const list = [], waiting = [];
     for (let i = 0; i < d.items.length; i++) {
       const it = d.items[i];
       if (cat ? it.cat !== cat : hidden.has(it.cat)) continue;
       if (needle && !d.lower[i].includes(needle)) continue;
-      list.push(it);
+      const v = C ? C.verdict(kind, it, locked) : 'ok';
+      if (v === 'ok') list.push(it); else if (v === 'pending') waiting.push(it);
     }
-    const isMovies = kind === 'movies';
-    const gross = (it) => (isMovies ? this.box.gross('m' + it.id) : null);
+    const gross = (it) => (isMovies ? this.meta.gross(it) : null);
     const cmp = {
       boxoffice: (a, b) => (gross(b) || -1) - (gross(a) || -1) || b.rating - a.rating,
       rating: (a, b) => b.rating - a.rating,
@@ -270,16 +346,18 @@ class Vod {
       year: (a, b) => b.year - a.year,
       name: (a, b) => a.title.localeCompare(b.title),
     }[sort === 'boxoffice' && !isMovies ? 'rating' : sort] || ((a, b) => b.added - a.added);
-    if (isMovies && sort === 'boxoffice') this.box.enqueue(list);   // everything in view gets looked up in the background
+    // Titles still being checked against TMDB (mainstream / parental filters): best candidates first.
+    if (waiting.length) this.meta.enqueue(kind, waiting.sort(cmp));
+    if (isMovies && sort === 'boxoffice') this.meta.enqueue(kind, list);   // everything in view gets looked up in the background
     list.sort(cmp);
     const items = list.slice(offset, offset + limit).map((it) => ({
       id: it.id, name: it.title || it.name, cat: it.cat, logo: it.logo, rating: it.rating, year: it.year, ext: it.ext,
       ...(isMovies ? { gross: gross(it) } : {}),
     }));
-    if (isMovies && sort !== 'boxoffice') this.box.enqueue(list.slice(offset, offset + limit));
+    if (sort !== 'boxoffice' || !isMovies) this.meta.enqueue(kind, list.slice(offset, offset + limit));
     return {
-      total: list.length, items,
-      boxoffice: isMovies ? { enabled: this.box.enabled(), pending: this.box.unknown(list), queued: this.box.pending(), lastError: this.box.stats.lastError } : undefined,
+      total: list.length, items, checking: waiting.length,
+      boxoffice: isMovies ? { enabled: this.meta.enabled(), pending: this.meta.unknown(kind, list), queued: this.meta.pending(), lastError: this.meta.stats.lastError } : undefined,
     };
   }
 
@@ -317,7 +395,7 @@ class Vod {
       tagline: (t && t.tagline) || '', plot: pick(t && t.overview, p.plot, p.description),
       genres: pick(t && t.genres, p.genre), director: pick(t && t.director, p.director), cast: pick(t && t.cast, p.cast, p.actors),
       runtime: (t && t.runtime) || Math.round(num(p.duration_secs) / 60), certification: (t && t.certification) || '',
-      rating: (t && t.rating) || m.rating || 0, gross: this.box.gross('m' + m.id),
+      rating: (t && t.rating) || m.rating || 0, gross: this.meta.gross(m),
       trailer: pick(t && t.trailer, /^[\w-]{6,20}$/.test(yt) ? 'https://www.youtube.com/watch?v=' + yt : ''),
     };
     if (complete) this.info.set(key, { at: Date.now(), v });
@@ -366,4 +444,4 @@ class Vod {
   episodeUrl(e) { const s = this.cfg.get().source; return `${this.sources._base()}/series/${encodeURIComponent(s.username)}/${encodeURIComponent(s.password)}/${e.id}.${e.ext}`; }
 }
 
-module.exports = { Vod, BoxOffice, cleanTitle, parseVodName, findMatch, norm };
+module.exports = { Vod, Meta, cleanTitle, parseVodName, findMatch, norm };

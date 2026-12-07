@@ -2,7 +2,7 @@
 /* LuxxeTV TV shows: monitored shows (Sonarr-style), the show sheet with seasons/episodes, watch progress.
    Loaded after app.js and vod.js and shares their helpers ($, el, api, toast, showSheet, queue, playEpisode...). */
 
-const TV = { tab: 'library', loaded: false, timer: 0, opts: null };
+const TV = { tab: 'home', loaded: false, timer: 0, opts: null };
 // Short explanations shown under the Monitor choice, after Sonarr's.
 const MONITOR_HELP = {
   all: 'Every episode, including new ones the provider adds later.',
@@ -20,23 +20,25 @@ const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m 
 const until = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
 const sxe = (e) => `S${e.season}E${e.num}`;
 
-/* ---------- the tv shows page: "on your provider" / "my shows" ---------- */
+/* ---------- the tv shows page: home / browse all / discover / my shows ---------- */
 function openShows() {
   document.querySelectorAll('#tvLists button').forEach((b) => b.classList.toggle('on', b.dataset.list === TV.tab));
+  $('#tvHome').hidden = TV.tab !== 'home';
   $('#tvLibrary').hidden = TV.tab !== 'library';
   $('#tvDiscover').hidden = TV.tab !== 'discover';
   $('#tvMine').hidden = TV.tab !== 'mine';
-  if (TV.tab === 'library') openLib('shows'); else if (TV.tab === 'discover') loadDiscover(); else loadMine();
+  if (TV.tab === 'home') loadHome('series');
+  else if (TV.tab === 'library') openLib('shows'); else if (TV.tab === 'discover') loadDiscover(); else loadMine();
   countShows();
 }
 $('#tvLists').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   TV.tab = b.dataset.list;
-  prefs.set('tvTab', TV.tab);
+  prefs.set('tvTab2', TV.tab);
   openShows();
 };
-TV.tab = ['mine', 'discover'].includes(prefs.get('tvTab', 'library')) ? prefs.get('tvTab') : 'library';
+TV.tab = ['library', 'mine', 'discover'].includes(prefs.get('tvTab2', 'home')) ? prefs.get('tvTab2') : 'home';
 
 /* ---------- discover: what is hot right now, among the shows your provider has ---------- */
 TV.dcFilter = prefs.get('dc.filter', 'all');
@@ -212,12 +214,13 @@ function upNext(flat, pr) {
 function renderShow(it, s, flat, st, pr, ui, refresh) {
   const mon = st.show;
   const watch = (e) => { sheetClose(); playEpisode(it, flat, e); };
+  const kids = typeof Parental !== 'undefined' && Parental.locked();   // downloads and monitoring need the PIN
   const nx = upNext(flat, pr);
   $('#shActions').replaceChildren(
     nx ? el('button', { type: 'button', className: 'solid', textContent: nx.label, onclick: () => watch(nx.e) }) : null,
-    el('button', { type: 'button', className: mon ? 'mon on' : '', textContent: mon ? `◆ monitoring: ${mon.monitorLabel.toLowerCase()}` : '＋ monitor',
+    kids ? null : el('button', { type: 'button', className: mon ? 'mon on' : '', textContent: mon ? `◆ monitoring: ${mon.monitorLabel.toLowerCase()}` : '＋ monitor',
       'aria-expanded': ui.panel, onclick: () => { ui.panel = !ui.panel; renderShow(it, s, flat, st, pr, ui, refresh); } }),
-    el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', seriesId: it.id }, it.name); setTimeout(refresh, 600); } }));
+    kids ? null : el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', seriesId: it.id }, it.name); setTimeout(refresh, 600); } }));
 
   const body = [];
   if (ui.panel) body.push(monitorPanel(it, mon, ui, refresh));

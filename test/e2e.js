@@ -6,6 +6,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { startMock, FILE_SIZE, fileByte } = require('./mock-xtream');
 const { parseVodName, findMatch } = require('../server/vod');
+const { categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
 const { parseProbe, plan } = require('../server/shrink');
 process.env.LUXXETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
 const { start } = require('../server');
@@ -176,7 +177,8 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
 
   // ---- VOD: movies, series, box-office sort, downloads ----
   const dlDir = path.join(tmp, 'dl');
-  await post('/api/settings', { downloadDir: dlDir, tmdbKey: 'testkey', tmdbBase: 'http://127.0.0.1:9099/tmdb' }, 'PUT');
+  // vodMainstream 'all' here: these tests are about the whole library; the filters have their own tests below.
+  await post('/api/settings', { downloadDir: dlDir, tmdbKey: 'testkey', tmdbBase: 'http://127.0.0.1:9099/tmdb', vodMainstream: 'all' }, 'PUT');
   ok(!JSON.stringify(await j('/api/settings')).includes('testkey'), 'TMDB key not exposed by settings API');
   const mcats = await j('/api/vod/categories?kind=movies');
   ok(mcats.length === 2 && mcats[0].count >= 1, 'movie categories');
@@ -226,6 +228,85 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   const hseg = hlText.split('\n').find((l) => l.endsWith('.ts'));
   const hs = await fetch(`${base}/vodplay/e-601/${hseg}`);
   ok(hs.status === 200 && (await hs.arrayBuffer()).byteLength > 1000, 'converted VOD segment served');
+
+  // ---- where titles come from: category and title naming ----
+  ok(['FR | Films', 'HINDI MOVIES', 'Movies - IT', '|AR| Series', 'K-Drama', 'Anime', 'LATINO PELICULAS', 'VOSTFR'].every((c) => categoryRegion(c) === 'foreign'), 'foreign categories recognised');
+  ok(['EN - Action', 'USA Movies', 'Netflix Series', 'ENGLISH | KIDS'].every((c) => categoryRegion(c) === 'us') && ['UK Drama', 'CA | Comedy'].every((c) => categoryRegion(c) === 'english'), 'American and other English-speaking categories recognised');
+  ok(['Action', '4K Movies', 'Indiana Jones Collection', 'Top 2024'].every((c) => categoryRegion(c) === 'unknown'), 'plain categories are not guessed');
+  ok(titleRegion('FR - Le Film (2010)') === 'foreign' && titleRegion('|DE| Der Film') === 'foreign' && titleRegion('EN - The Matrix') === 'us' && titleRegion('French Kiss (1995)') === 'unknown' && titleRegion('TRON: Legacy') === 'unknown', 'title tags read, title words ignored');
+  ok(isAdultName('XXX 18+') && isAdultName('Adults Only') && !isAdultName('Adult Swim') && !isAdultName('Kids 8+'), 'adult categories recognised (not Adult Swim)');
+  ok(certLevel('PG') === 1 && certLevel('TV-MA') === 3 && certLevel('NR') === null, 'US ratings mapped to maturity levels');
+
+  // ---- region filter: a foreign title in an American-looking category ----
+  mock.vod.push({ stream_id: 150, name: 'FR - Le Grand Film (2015)', category_id: '10', container_extension: 'mp4' });
+  await post('/api/settings', { vodRegion: 'all' }, 'PUT');
+  ok((await j('/api/vod/items?kind=movies')).total === 4, 'everything listed with the region filter off');
+  await post('/api/settings', { vodRegion: 'us' }, 'PUT');
+  ok((await j('/api/vod/items?kind=movies')).total === 3 && (await j('/api/vod/items?kind=movies&q=grand')).total === 0, 'non-American title hidden in United States mode');
+  mock.vod.splice(mock.vod.findIndex((v) => v.stream_id === 150), 1);
+  await post('/api/settings', { vodRegion: 'us' }, 'PUT');   // drops the cached library
+
+  // ---- mainstream filter (TMDB vote counts) ----
+  await post('/api/settings', { vodMainstream: 'mainstream' }, 'PUT');
+  ok((await j('/api/settings')).vodMainstream === 'mainstream', 'mainstream filter saved');
+  let ms;
+  for (let i = 0; i < 40; i++) { ms = await j('/api/vod/items?kind=movies'); if (!ms.checking) break; await sleep(250); }
+  ok(ms.total === 1 && ms.items[0].name === 'Big Blockbuster', 'mainstream filter keeps only well-known titles');
+
+  // ---- Netflix-style home ----
+  await j('/api/progress/m-100', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pos: 600, dur: 6000 }) });
+  await j('/api/progress/e-502', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pos: 60, dur: 1200, show: '7', label: 'S1E2' }) });
+  const home = await j('/api/vod/browse?kind=movies');
+  const row = (h, id) => (h.rows || []).find((r) => r.id === id);
+  ok(home.hero && home.hero.name === 'Big Blockbuster' && /bbw\.jpg$/.test(home.hero.backdrop) && home.hero.id === '100', 'movies home: featured title with a backdrop, from the provider');
+  ok(row(home, 'trending') && row(home, 'trending').items[0].rank === 1 && row(home, 'trending').items.length === 1, 'movies home: top 10 row ranked, only titles the provider has');
+  ok(!home.rows.some((r) => r.items.some((c) => c.name === 'Small Drama')), 'movies home leaves out titles that are not mainstream');
+  ok(row(home, 'continue') && row(home, 'continue').items[0].id === '100' && Math.abs(row(home, 'continue').items[0].progress - 0.1) < 0.01, 'movies home: continue watching with progress');
+  ok(row(home, 'g28') && row(home, 'g28').title === 'Action' && row(home, 'recent'), 'movies home: genre rows and new on your provider');
+  const thome = await j('/api/vod/browse?kind=series');
+  ok(row(thome, 'trending') && row(thome, 'trending').items[0].id === '7' && row(thome, 'continue').items[0].resume === 'S1E2', 'tv home: top 10 and continue watching the show');
+  ok(!JSON.stringify(home).includes('/u/p/') && !JSON.stringify(thome).includes('/u/p/'), 'no credentials leak in the home rows');
+  await post('/api/settings', { vodMainstream: 'all' }, 'PUT');
+
+  // ---- parental controls ----
+  const H = (tok) => ({ headers: { 'X-Luxxe-Unlock': tok } });
+  ok((await post('/api/parental', { enabled: true }, 'PUT')).error, 'parental controls need a PIN');
+  ok((await post('/api/parental', { enabled: true, newPin: '12', level: 'older' }, 'PUT')).error, 'PIN must be 4-8 digits');
+  let pc = await post('/api/parental', { enabled: true, newPin: '2468', level: 'older' }, 'PUT');
+  ok(pc.enabled && pc.locked && pc.pinSet && pc.level === 'older', 'parental controls on, this device locked');
+  ok(!JSON.stringify(await j('/api/settings')).match(/pinHash|pinSalt/) && !JSON.stringify(pc).match(/pinHash|pinSalt/), 'PIN never returned');
+  await post('/api/settings', { parental: { enabled: false } }, 'PUT');
+  ok((await j('/api/parental')).enabled, 'parental controls cannot be switched off through general settings');
+  ok((await post('/api/parental', { enabled: false }, 'PUT')).error && (await j('/api/parental')).enabled, 'changing parental controls needs the PIN');
+  let kids;
+  for (let i = 0; i < 40; i++) { kids = await j('/api/vod/items?kind=movies'); if (!kids.checking) break; await sleep(250); }
+  ok(kids.total === 0, 'older kids: PG-13, R and unrated movies hidden');
+  ok((await j('/api/vod/items?kind=series')).total === 1, 'older kids: TV-PG show listed');
+  ok((await fetch(`${base}/api/vod/movie/101`)).status === 403 && (await fetch(`${base}/vodplay/m-100/direct`)).status === 403, 'blocked movie cannot be opened or played');
+  ok((await j('/api/vod/browse?kind=movies')).rows.every((r) => !r.items.length || r.id === 'none'), 'movies home empty for older kids');
+  ok((await fetch(`${base}/vodplay/e-501/direct?ext=mp4`)).status === 403, 'episode without its show refused while locked');
+  ok((await fetch(`${base}/vodplay/e-501/direct?ext=mp4&s=7`)).status === 200, 'episode of an allowed show plays');
+  ok((await fetch(`${base}/vodplay/e-999/direct?ext=mp4&s=7`)).status === 403, 'episode that is not in the named show refused');
+  ok((await fetch(`${base}/api/downloads`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"type":"movie","id":"100"}' })).status === 403, 'no downloads while locked');
+  ok((await j('/api/movies/search?q=a')).items.length === 0, 'release lists and search hide unrated or too-mature movies while locked');
+  pc = await post('/api/parental', { pin: '2468', level: 'teens' }, 'PUT');
+  ok(pc.level === 'teens' && (await j('/api/vod/items?kind=movies')).total === 1 && (await fetch(`${base}/vodplay/m-100/direct`)).status === 200, 'teens: PG-13 allowed, R still blocked');
+  ok((await fetch(`${base}/vodplay/m-101/direct`)).status === 403, 'teens: R-rated movie refused');
+  ok((await post('/api/parental/unlock', { pin: '0000' })).error === 'Wrong PIN', 'wrong PIN refused');
+  const un = await post('/api/parental/unlock', { pin: '2468' });
+  ok(un.token && un.expiresAt > Date.now() + 3 * 3600000, 'PIN unlocks this device for a few hours');
+  ok((await j('/api/vod/items?kind=movies', H(un.token))).total === 3 && (await j('/api/parental', H(un.token))).locked === false, 'unlocked device sees everything');
+  ok((await fetch(`${base}/vodplay/m-101/direct?pu=${encodeURIComponent(un.token)}`)).status === 200, 'unlock token works on video links');
+  ok((await j('/api/movies/search?q=a', H(un.token))).items.length === 1, 'unlocked device sees every search result');
+  ok((await j('/api/vod/items?kind=movies', H(un.token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))))).total === 1, 'tampered unlock token ignored');
+  await post('/api/parental', { pin: '2468', lockAll: true }, 'PUT');
+  ok((await j('/api/parental', H(un.token))).locked, '"lock every device" voids unlock tokens');
+  for (let i = 0; i < 5; i++) await post('/api/parental/unlock', { pin: '1111' });
+  const lockedOut = await fetch(`${base}/api/parental/unlock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"pin":"2468"}' });
+  ok(lockedOut.status === 429, 'repeated wrong PINs lock unlocking for a while');
+  ok((await fetch(`${base}/api/parental/reset`, { method: 'POST', headers: { 'X-Forwarded-For': '203.0.113.5' } })).status !== 200, 'PIN cannot be reset from another device');
+  pc = await post('/api/parental/reset', {});
+  ok(!pc.enabled && !pc.pinSet && !pc.locked && (await j('/api/vod/items?kind=movies')).total === 3, 'forgotten PIN reset from the server PC turns parental controls off');
 
   // movie info panel: TMDB first, the provider's own data otherwise
   const i1 = await j('/api/vod/movie/100');

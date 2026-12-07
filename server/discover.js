@@ -88,10 +88,10 @@ class TvDiscover {
   }
 
   // Provider series by TMDB id and by every normalised spelling of the title (hidden categories left out).
-  _index(items, hidden) {
-    const byTmdb = new Map(), byTitle = new Map();
+  _index(items, hidden, locked) {
+    const byTmdb = new Map(), byTitle = new Map(), C = this.vod.curator;
     for (const it of items) {
-      if (hidden.has(it.cat)) continue;
+      if (hidden.has(it.cat) || (C && !C.prefilter(it, locked))) continue;
       if (it.tmdb) push(byTmdb, String(it.tmdb), it);
       const p = parseVodName(it.name);
       for (const t of new Set([...p.titles, norm(it.title)])) if (t) push(byTitle, t, it);
@@ -144,17 +144,27 @@ class TvDiscover {
     return out;
   }
 
-  async list({ filter, sort } = {}) {
+  async list({ filter, sort, locked = false } = {}) {
     filter = FILTERS.includes(filter) ? filter : 'all';
     const cmp = SORTS[sort] || SORTS.popularity;
     const [cand, lib] = await Promise.all([this._candidates(), this.vod.ensure('series')]);
-    const idx = this._index(lib.items, this.vod.hidden('series'));
+    const idx = this._index(lib.items, this.vod.hidden('series'), locked);
 
     // Most popular first, so when two TMDB shows land on the same provider entry the bigger one keeps it.
-    const seen = new Set(), matched = [];
+    const seen = new Set();
+    let matched = [];
     for (const s of [...cand.shows].sort((a, b) => b.popularity - a.popularity)) {
       const p = this._match(s, idx);
       if (p && !seen.has(p.id)) { seen.add(p.id); matched.push({ s, p }); }
+    }
+    // Region, mainstream and parental filters need TMDB's countries, votes and US rating for each match.
+    const meta = this.vod.meta, C = this.vod.curator;
+    if (C) {
+      matched.forEach(({ s, p }) => { if (!p.tmdb || String(p.tmdb) === String(s.id)) meta.link('series', p, s.id); });
+      const ids = matched.slice(0, MAX_DETAILS).map((x) => x.s.id);
+      let n = 0;
+      await Promise.all(Array.from({ length: 8 }, async () => { while (n < ids.length) { const id = ids[n++]; await meta.details('series', id).catch(() => null); } }));
+      matched = matched.filter(({ p }) => C.verdict('series', p, locked) === 'ok');
     }
     const det = await this._allDetails(matched.slice(0, MAX_DETAILS).map((m) => m.s.id));
 
