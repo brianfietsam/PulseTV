@@ -42,7 +42,11 @@ const TvMode = (() => {
     const cs = getComputedStyle(e);
     return cs.visibility !== 'hidden' && cs.display !== 'none';
   };
-  const candidates = (root) => [...root.querySelectorAll(FOCUSABLE)].filter(visible);
+  // A control inside another focusable one (the ☆ inside a guide channel cell) is not a separate stop:
+  // the D-pad moves between whole cells. (The player has its own favorite button.)
+  const OUTER = 'button, a[href], [tabindex]:not([tabindex="-1"])';
+  const nested = (e) => { const p = e.parentElement && e.parentElement.closest(OUTER); return !!p && p !== e; };
+  const candidates = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((e) => !nested(e) && visible(e));
 
   // Nearest element in a direction: distance along the direction, plus a penalty for drifting sideways.
   function pick(from, dir, list) {
