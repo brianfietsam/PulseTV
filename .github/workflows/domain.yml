@@ -34,15 +34,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - id: auth
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/firebase
       - name: Add domain to Hosting and sign-in
         env:
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           PROJECT: ${{ vars.FIREBASE_PROJECT }}
           DOMAIN: ${{ inputs.domain }}
           WWW: ${{ inputs.www && '1' || '0' }}
