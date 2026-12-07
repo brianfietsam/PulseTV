@@ -1,6 +1,6 @@
 'use strict';
 // Monitored TV shows, modeled on Sonarr: pick which episodes to monitor when adding a show, toggle seasons and
-// episodes, and let LuxxeTV check the provider every few hours and download monitored episodes that are missing.
+// episodes, and let PulseTV check the provider every few hours and download monitored episodes that are missing.
 // Downloads go through the normal download queue, so they show up (and can be cancelled) in the Downloads tab.
 const fs = require('fs');
 const path = require('path');

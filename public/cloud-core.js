@@ -1,9 +1,9 @@
-/* LuxxeTV web app ↔ server pairing and sign-in, without the Firebase SDK's Firestore (REST only).
+/* PulseTV web app ↔ server pairing and sign-in, without the Firebase SDK's Firestore (REST only).
    Pure logic with injected dependencies, so the end-to-end test runs this exact file in Node.
    See server/remote.js for the security model. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.LuxxeCloud = factory();
+  else root.PulseCloud = factory();
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
@@ -54,7 +54,7 @@
       });
       if (r.status === 404) return null;
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new CloudError((j.error && j.error.message) || `LuxxeTV cloud replied ${r.status}`, r.status);
+      if (!r.ok) throw new CloudError((j.error && j.error.message) || `PulseTV cloud replied ${r.status}`, r.status);
       return j;
     }
     const getDoc = async (p) => { try { const j = await fs(p); return j ? fromFields(j.fields) : null; } catch (e) { if (e.status === 403) return null; throw e; } };
@@ -101,7 +101,7 @@
           const d = await getDoc(`servers/${id}`);
           if (!d) return { id, removed: true };
           const online = d.online !== false && !!d.url && Date.now() - (d.lastSeen || 0) < OFFLINE_AFTER;
-          return { id, name: d.name || 'LuxxeTV server', url: d.url || '', version: d.version || '', lastSeen: d.lastSeen || 0,
+          return { id, name: d.name || 'PulseTV server', url: d.url || '', version: d.version || '', lastSeen: d.lastSeen || 0,
             online, tunnel: d.tunnel || {}, updateAvailable: d.updateAvailable || '', recording: d.recording || 0,
             member: Array.isArray(d.members) && d.members.includes(uid()) };
         }));

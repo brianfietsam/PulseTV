@@ -1,4 +1,5 @@
 'use strict';
+require('../server/env');   // PULSETV_* settings (LUXXETV_* still accepted)
 // Builds the Windows installer (npm run dist) with NSIS 3.12.
 //
 // Why: electron-builder's default NSIS (3.0.4.1, 2019) produced installers that crashed at random

@@ -1,5 +1,5 @@
 'use strict';
-/* LuxxeTV movies view: the provider library (vod.js) beside release-date lists and the auto-download watchlist.
+/* PulseTV movies view: the provider library (vod.js) beside release-date lists and the auto-download watchlist.
    Loaded after app.js and vod.js and shares their helpers ($, el, api, view, setView, openStage, openLib...). */
 
 let mvList = 'upcoming', mvSearch = '', mvPoll = null;

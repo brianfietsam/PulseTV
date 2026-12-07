@@ -172,7 +172,8 @@ class Curator {
     const want = Buffer.from(this._sign(m[1], this.parental().epoch)), got = Buffer.from(m[2]);
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
-  tokenOf(req) { return String(req.headers['x-luxxe-unlock'] || (typeof req.query.pu === 'string' ? req.query.pu : '')); }
+  // X-Pulse-Unlock, or X-Luxxe-Unlock from web apps built before the PulseTV rename.
+  tokenOf(req) { return String(req.headers['x-pulse-unlock'] || req.headers['x-luxxe-unlock'] || (typeof req.query.pu === 'string' ? req.query.pu : '')); }
   // Restrictions apply to a request unless parental controls are off or the device unlocked them with the PIN.
   locked(req) { const p = this.parental(); return !!p.enabled && !this.tokenOk(this.tokenOf(req)); }
 

@@ -1,4 +1,5 @@
 'use strict';
+require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
 // TMDB client: theatrical / streaming (digital) release dates for upcoming movies, and lookups for box office.
 // Docs: https://developer.themoviedb.org/reference/discover-movie
 const fs = require('fs');
@@ -27,7 +28,7 @@ class Tmdb {
   }
 
   configured() { return !!(this.cfg.get().tmdbKey || '').trim(); }
-  base() { return (this.cfg.get().tmdbBase || process.env.LUXXETV_TMDB_BASE || 'https://api.themoviedb.org/3').replace(/\/+$/, ''); }
+  base() { return (this.cfg.get().tmdbBase || process.env.PULSETV_TMDB_BASE || 'https://api.themoviedb.org/3').replace(/\/+$/, ''); }
   region() { return ((this.cfg.get().tmdbRegion || 'US').trim().toUpperCase().slice(0, 2)) || 'US'; }
 
   async _get(p, params = {}) {

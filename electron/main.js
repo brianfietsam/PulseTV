@@ -1,6 +1,6 @@
 'use strict';
-// LuxxeTV Server for Windows: runs in the tray, records and serves media, keeps the remote-access
-// tunnel open and updates itself from the installer published on the LuxxeTV website.
+// PulseTV Server for Windows: runs in the tray, records and serves media, keeps the remote-access
+// tunnel open and updates itself from the installer published on the PulseTV website.
 const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, shell, nativeImage, clipboard } = require('electron');
 const path = require('path');
 
@@ -28,16 +28,19 @@ const fatal = (title, e) => {
   console.error(title, e);
   try { dialog.showErrorBox(title, `${e && e.stack ? e.stack : e}\n\nDetails are in ${LOG}`); } catch { /* before ready */ }
 };
-process.on('uncaughtException', (e) => fatal('LuxxeTV Server error', e));
+process.on('uncaughtException', (e) => fatal('PulseTV Server error', e));
 process.on('unhandledRejection', (e) => console.error('unhandled rejection', e));
-console.log(`starting LuxxeTV Server ${app.getVersion()} (${process.platform}-${process.arch}, electron ${process.versions.electron}) from ${process.execPath} args=${JSON.stringify(process.argv.slice(1))}`);
+console.log(`starting PulseTV Server ${app.getVersion()} (${process.platform}-${process.arch}, electron ${process.versions.electron}) from ${process.execPath} args=${JSON.stringify(process.argv.slice(1))}`);
 
 let start;
 try { ({ start } = require('../server')); }
-catch (e) { app.whenReady().then(() => { fatal('LuxxeTV Server could not load', e); app.exit(1); }); }
+catch (e) { app.whenReady().then(() => { fatal('PulseTV Server could not load', e); app.exit(1); }); }
 
 let win, tray, srv, quitting = false, autoUpdater = null;
 const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png'));
+// A pixel-drawn 16 px cut of the logo (tray@2x.png is picked up on high-DPI screens): the full
+// icon shrunk to 16 px loses its frame and guide.
+const trayIcon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'tray.png'));
 const log = (...a) => console.log('[app]', ...a);
 
 // One copy at a time. If another copy already runs (it may be sitting in the tray), it is shown instead.
@@ -54,7 +57,7 @@ function showWindow(hash = '') {
 
 function createWindow(hash = '') {
   win = new BrowserWindow({
-    width: 1280, height: 820, backgroundColor: '#0e1116', title: 'LuxxeTV Server', icon, autoHideMenuBar: true, show: false,
+    width: 1280, height: 820, backgroundColor: '#0e1116', title: 'PulseTV Server', icon, autoHideMenuBar: true, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadURL(`http://127.0.0.1:${srv.port}/?desktop=${srv.desktopToken}${hash}`);   // the fragment survives the sign-in redirect
@@ -101,9 +104,9 @@ function trayStatus() {
 function refreshTray() {
   if (!tray) return;
   const s = trayStatus();
-  tray.setToolTip(`LuxxeTV Server\n${s.remote}`);
+  tray.setToolTip(`PulseTV Server\n${s.remote}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open the LuxxeTV web app', enabled: !!s.website, click: () => shell.openExternal(s.website) },
+    { label: 'Open the PulseTV web app', enabled: !!s.website, click: () => shell.openExternal(s.website) },
     { label: 'Open on this PC', click: () => showWindow() },
     { label: 'Pair a device…', click: () => showWindow('#remote') },
     { type: 'separator' },
@@ -119,6 +122,21 @@ function refreshTray() {
   ]));
 }
 
+// "Start with Windows" is a Run entry holding the program's path. The PulseTV rename changed the
+// program from "LuxxeTV Server.exe" to "PulseTV Server.exe", so an upgraded PC still points at the
+// old file, which the update removed. Point any such entry (same name, other path) at this program.
+function repointAutoStart() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  try {
+    const items = app.getLoginItemSettings({ args: ['--hidden'] }).launchItems || [];
+    const here = path.resolve(process.execPath).toLowerCase();
+    const stale = items.find((i) => i.enabled && i.path && path.resolve(i.path).toLowerCase() !== here);
+    if (!stale) return;
+    app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+    console.log(`start with Windows: moved from ${stale.path} to ${process.execPath}`);
+  } catch (e) { console.warn('start with Windows: could not check', e); }
+}
+
 app.whenReady().then(async () => {
   if (!primary || !start) return;
   ipcMain.handle('pick-folder', async () => {
@@ -130,8 +148,8 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.error('server failed to start', e);
     const inUse = e.code === 'EADDRINUSE';
-    dialog.showErrorBox('LuxxeTV Server could not start', inUse
-      ? `Port ${e.port || 8484} is already in use. An older LuxxeTV may still be running: quit it from its tray icon (or Task Manager), then start LuxxeTV Server again.\n\nDetails are in ${LOG}`
+    dialog.showErrorBox('PulseTV Server could not start', inUse
+      ? `Port ${e.port || 8484} is already in use. An older PulseTV may still be running: quit it from its tray icon (or Task Manager), then start PulseTV Server again.\n\nDetails are in ${LOG}`
       : `${e.message}\n\nDetails are in ${LOG}`);
     return app.exit(1);
   }
@@ -141,7 +159,8 @@ app.whenReady().then(async () => {
     app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
     srv.cfg.update({ autoStartSet: true });
   }
-  tray = new Tray(icon.resize({ width: 16, height: 16 }));
+  repointAutoStart();
+  tray = new Tray(trayIcon.isEmpty() ? icon.resize({ width: 16, height: 16 }) : trayIcon);
   tray.on('click', () => showWindow());
   srv.tunnel.on('status', refreshTray);
   refreshTray();

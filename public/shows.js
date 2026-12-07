@@ -1,5 +1,5 @@
 'use strict';
-/* LuxxeTV TV shows: monitored shows (Sonarr-style), the show sheet with seasons/episodes, watch progress.
+/* PulseTV TV shows: monitored shows (Sonarr-style), the show sheet with seasons/episodes, watch progress.
    Loaded after app.js and vod.js and shares their helpers ($, el, api, toast, showSheet, queue, playEpisode...). */
 
 const TV = { tab: 'home', loaded: false, timer: 0, opts: null };
@@ -150,7 +150,7 @@ async function loadMine() {
     el('button', { type: 'button', className: 'solid', textContent: 'open', onclick: () => openShowSheet({ id: s.id, name: s.name, logo: s.logo, year: s.year }) }),
     el('button', { type: 'button', textContent: 'search', title: 'Look for missing episodes now', onclick: () => checkShows(s.id) })))
     : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'no monitored shows yet' }),
-      el('p', { textContent: 'Monitoring works like Sonarr: pick which episodes you want, and LuxxeTV downloads them as soon as your provider has them.' }))]));
+      el('p', { textContent: 'Monitoring works like Sonarr: pick which episodes you want, and PulseTV downloads them as soon as your provider has them.' }))]));
   const busy = r.status.checking || r.items.some((s) => s.counts && s.counts.active);
   if (view === 'shows' && TV.tab === 'mine') TV.timer = setTimeout(loadMine, busy ? 3000 : 30000);
 }

@@ -1,5 +1,5 @@
 'use strict';
-// End-to-end: mock provider -> LuxxeTV server -> record 12s -> live HLS -> verify output with ffprobe-ish checks.
+// End-to-end: mock provider -> PulseTV server -> record 12s -> live HLS -> verify output with ffprobe-ish checks.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -8,7 +8,7 @@ const { startMock, FILE_SIZE, fileByte } = require('./mock-xtream');
 const { parseVodName, findMatch } = require('../server/vod');
 const { categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
 const { parseProbe, plan } = require('../server/shrink');
-process.env.LUXXETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
+process.env.PULSETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
 const { start } = require('../server');
 const { findFfmpeg } = require('../server/ffmpeg');
 
@@ -302,6 +302,7 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok((await j('/api/vod/items?kind=movies', H(un.token))).total === 3 && (await j('/api/parental', H(un.token))).locked === false, 'unlocked device sees everything');
   ok((await fetch(`${base}/vodplay/m-101/direct?pu=${encodeURIComponent(un.token)}`)).status === 200, 'unlock token works on video links');
   ok((await j('/api/movies/search?q=a', H(un.token))).items.length === 1, 'unlocked device sees every search result');
+  ok((await j('/api/vod/items?kind=movies', { headers: { 'X-Pulse-Unlock': un.token } })).total === 3, 'unlock token also accepted as X-Pulse-Unlock');
   ok((await j('/api/vod/items?kind=movies', H(un.token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))))).total === 1, 'tampered unlock token ignored');
   await post('/api/parental', { pin: '2468', lockAll: true }, 'PUT');
   ok((await j('/api/parental', H(un.token))).locked, '"lock every device" voids unlock tokens');

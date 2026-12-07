@@ -1,4 +1,4 @@
-/* LuxxeTV: original dark card styling (blue-grey, red accent) with the guide layout. */
+/* PulseTV: original dark card styling (blue-grey, red accent) with the guide layout. */
 
 :root{
   --ground:#0e1116; --card:#171c24; --line:#262d3a; --ink:#e8ecf2; --ink2:#8b95a7;
@@ -212,7 +212,7 @@ body{font-size:17px}
 .page>.display{margin-bottom:10px}
 
 #top{background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;align-items:center;flex-wrap:wrap;gap:16px}
-#top .brand{margin:0;font-size:22px;font-weight:700}#top .brand span{color:var(--accent)}
+#top .brand{margin:0;font-size:22px}
 #pivot{gap:6px;flex-wrap:wrap}
 #pivot button{font:400 17px/1.4 var(--f-body);padding:10px 16px;border-radius:10px;color:var(--ink2);text-transform:capitalize}
 #pivot button:hover{background:none;color:var(--ink)}
@@ -512,7 +512,7 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .steps{margin:0;padding-left:1.25em;display:flex;flex-direction:column;gap:8px;color:var(--ink2)}
 .steps a.btn{display:inline-flex;align-items:center;margin-top:6px}
 @media (max-width:520px){.status .st{grid-template-columns:1fr;gap:0}}
-.cl-in .brand{margin:0;font-size:26px;font-weight:700}.cl-in .brand span{color:var(--accent)}
+.cl-in .brand{margin:0;font-size:26px}
 .note{display:flex;flex-wrap:wrap;align-items:center;gap:10px;border:1px solid var(--rec);border-radius:12px;padding:10px 12px}.note p{margin:0;flex:1;min-width:220px;font-size:.875rem}
 
 /* movies / tv shows: show-hide categories panel */
@@ -592,3 +592,12 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .cu-range .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
 .cu-range label{display:flex;align-items:center;gap:6px;font-size:.9rem}
 .cu-range input[type=number]{width:6em}
+
+/* PulseTV logo: the hairline TV showing a guide (assets/brand), then "Pulse" light + "TV" semibold.
+   Brand teal whatever accent is picked, so it matches the app icon; frame in the text colour. */
+.brand{--brand:#0a8aa3;display:inline-flex;align-items:center;gap:.4em;line-height:1;white-space:nowrap}
+.brand .word{font-weight:200;letter-spacing:-.01em}
+.brand .word span{font-weight:600;color:var(--brand)}
+.brand .mark{height:1.05em;width:auto;flex:none;overflow:visible}
+.brand .mark .now{fill:var(--brand)}
+.brand .mark .later{fill:currentColor;opacity:.28}

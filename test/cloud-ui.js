@@ -40,7 +40,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   if (!fs.existsSync(path.join(WEB, 'mode.js'))) throw new Error('Run npm run build:web first');
   const ff = findFfmpeg('');
   const fb = await startMockFirebase();
-  Object.assign(process.env, { LUXXETV_IDENTITY_BASE: fb.base, LUXXETV_SECURETOKEN_BASE: fb.base, LUXXETV_FIRESTORE_BASE: fb.base, LUXXETV_TUNNEL_NOCHECK: '1' });
+  Object.assign(process.env, { PULSETV_IDENTITY_BASE: fb.base, PULSETV_SECURETOKEN_BASE: fb.base, PULSETV_FIRESTORE_BASE: fb.base, PULSETV_TUNNEL_NOCHECK: '1' });
   const xport = await freePort();
   const mock = await startMock(xport, ff.path);
 
@@ -55,7 +55,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   const siteUrl = `http://127.0.0.1:${site.address().port}`;
-  process.env.LUXXETV_ALLOWED_ORIGINS = siteUrl;
+  process.env.PULSETV_ALLOWED_ORIGINS = siteUrl;
 
   const { start } = require('../server');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ltv-ui-'));
@@ -79,7 +79,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript((b) => { window.LUXXE_FIRESTORE_BASE = b; }, fb.base);
+  await page.addInitScript((b) => { window.PULSE_FIRESTORE_BASE = b; }, fb.base);
   const tok = fb.personToken('dave');
   await page.route('https://www.gstatic.com/firebasejs/**', (route) => {
     const body = route.request().url().endsWith('firebase-auth.js') ? FAKE_AUTH(tok) : FAKE_APP;

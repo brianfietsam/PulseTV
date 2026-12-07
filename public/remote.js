@@ -1,10 +1,10 @@
 'use strict';
 /* Where the API lives and how to sign in.
-   - local mode (page served by the LuxxeTV server itself): same origin, cookie / LAN auth, as before.
+   - local mode (page served by the PulseTV server itself): same origin, cookie / LAN auth, as before.
    - cloud mode (page served by Firebase Hosting): sign in with Firebase Auth, pick or pair a server,
      then talk to that server's tunnel address with a Bearer session token (and ?t= on media URLs). */
 const Remote = (() => {
-  const cloud = window.LUXXE_MODE === 'cloud';
+  const cloud = window.PULSE_MODE === 'cloud';
   const SDK = 'https://www.gstatic.com/firebasejs/10.14.1';
   const q = (s) => document.querySelector(s);
   const store = {
@@ -43,7 +43,7 @@ const Remote = (() => {
   async function loadFirebase() {
     if (fb) return fb;
     const conf = await fetch('/__/firebase/init.json').then((r) => { if (!r.ok) throw new Error(); return r.json(); })
-      .catch(() => { throw new Error('This page is not connected to LuxxeTV cloud (Firebase settings missing).'); });
+      .catch(() => { throw new Error('This page is not connected to PulseTV cloud (Firebase settings missing).'); });
     const [{ initializeApp }, A] = await Promise.all([import(`${SDK}/firebase-app.js`), import(`${SDK}/firebase-auth.js`)]);
     const app = initializeApp(conf);
     const auth = A.getAuth(app);
@@ -53,9 +53,9 @@ const Remote = (() => {
 
   function makeCore(user) {
     R.user = { uid: user.uid, email: user.email || '', name: user.displayName || '' };
-    R.core = LuxxeCloud.create({
+    R.core = PulseCloud.create({
       projectId: fb.conf.projectId, user: R.user, idToken: () => user.getIdToken(),
-      firestoreBase: window.LUXXE_FIRESTORE_BASE,
+      firestoreBase: window.PULSE_FIRESTORE_BASE,
     });
   }
 
@@ -125,7 +125,7 @@ const Remote = (() => {
       const v = (/^version:\s*(\S+)/m.exec(y) || [])[1], p = (/^path:\s*(.+?)\s*$/m.exec(y) || [])[1];
       if (v && p) {
         const a = document.createElement('a'); a.className = 'btn solid'; a.href = '/downloads/server/' + encodeURIComponent(p.replace(/^['"]|['"]$/g, ''));
-        a.textContent = `download LuxxeTV Server ${v} for Windows`;
+        a.textContent = `download PulseTV Server ${v} for Windows`;
         box.replaceChildren(a);
         return;
       }

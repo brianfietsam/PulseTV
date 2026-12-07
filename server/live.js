@@ -20,7 +20,7 @@ class Live {
     this.cfg = cfg; this.sources = sources; this.getFfmpeg = getFfmpeg;
     // One temp folder per server install, so two servers on one machine never share stream files.
     const key = dataDir ? '-' + require('crypto').createHash('sha1').update(path.resolve(dataDir)).digest('hex').slice(0, 8) : '';
-    this.root = path.join(os.tmpdir(), 'luxxetv-live' + key);
+    this.root = path.join(os.tmpdir(), 'pulsetv-live' + key);
     this.sessions = new Map();
     this.vod = new Map();
     fs.rmSync(this.root, { recursive: true, force: true });
@@ -89,7 +89,10 @@ class Live {
     const ff = this.getFfmpeg();
     if (!ff) throw new Error('ffmpeg not found - set its path in Settings');
     while (this.vod.size >= 2) this._killVod([...this.vod.values()].sort((a, b) => a.last - b.last)[0]);
-    const dir = path.join(this.root, 'vod-' + key.replace(/[^\w-]/g, '_'));
+    // A fresh folder per conversion, as for live sessions: a failed try's delayed cleanup (_killVod)
+    // must not delete the folder of a retry of the same programme started within that delay.
+    this.seq = (this.seq || 0) + 1;
+    const dir = path.join(this.root, 'vod-' + key.replace(/[^\w-]/g, '_') + '-' + this.seq);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const c = this.cfg.get();

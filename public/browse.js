@@ -1,5 +1,5 @@
 'use strict';
-/* LuxxeTV movies & tv shows home (Netflix-style): a featured title and rows of posters from /api/vod/browse,
+/* PulseTV movies & tv shows home (Netflix-style): a featured title and rows of posters from /api/vod/browse,
    and parental controls on this device (lock button, PIN dialog).
    Loaded after app.js, vod.js, releases.js and shows.js and shares their helpers ($, el, api, prefs, openSheet, openShowSheet, playVod...). */
 

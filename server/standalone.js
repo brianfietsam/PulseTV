@@ -1,14 +1,19 @@
 'use strict';
-// Headless LuxxeTV Server: `npm run serve` (Linux, a NAS, a VM, Docker...).
-// Data dir: LUXXETV_DATA, port: PORT, web app: LUXXETV_WEBSITE (else the one baked into the build).
+require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
+// Headless PulseTV Server: `npm run serve` (Linux, a NAS, a VM, Docker...).
+// Data dir: PULSETV_DATA, port: PORT, web app: PULSETV_WEBSITE (else the one baked into the build).
 // Auto-update applies to the Windows app; a headless server reports new versions in the web app.
 const path = require('path');
 const os = require('os');
 const { start } = require('./index');
 
-const dataDir = process.env.LUXXETV_DATA || path.join(process.env.APPDATA || os.homedir(), 'LuxxeTV');
+const fs = require('fs');
+const home = process.env.APPDATA || os.homedir();
+// Installs from before the PulseTV rename keep their data folder (<home>/LuxxeTV).
+const legacy = path.join(home, 'LuxxeTV');
+const dataDir = process.env.PULSETV_DATA || (fs.existsSync(path.join(legacy, 'config.json')) ? legacy : path.join(home, 'PulseTV'));
 start({ dataDir, port: process.env.PORT ? +process.env.PORT : undefined }).then((s) => {
-  console.log(`LuxxeTV Server listening on port ${s.port}  (data: ${dataDir})`);
+  console.log(`PulseTV Server listening on port ${s.port}  (data: ${dataDir})`);
   const nets = Object.values(os.networkInterfaces()).flat().filter((n) => n.family === 'IPv4' && !n.internal);
   nets.forEach((n) => console.log(`  on your network: http://${n.address}:${s.port}/`));
 
@@ -21,7 +26,7 @@ start({ dataDir, port: process.env.PORT ? +process.env.PORT : undefined }).then(
   // First run without a tray icon: print a pairing code so the owner can link the web app.
   const offer = setInterval(async () => {
     const c = s.remote.status();
-    if (c.state === 'off') { clearInterval(offer); console.log('  web app: not linked (set LUXXETV_WEBSITE or the web app address in settings)'); return; }
+    if (c.state === 'off') { clearInterval(offer); console.log('  web app: not linked (set PULSETV_WEBSITE or the web app address in settings)'); return; }
     if (c.state !== 'online' || !s.tunnel.url()) return;
     clearInterval(offer);
     if (c.members.length) { console.log(`  web app: ${c.website} (${c.members.length} paired account${c.members.length > 1 ? 's' : ''})`); return; }
