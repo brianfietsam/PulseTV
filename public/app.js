@@ -166,15 +166,23 @@ $('#gq').oninput = () => {
 let gFrom = 0, gOffset = 0, gTotal = 0, gBusy = false, gToken = 0, gSched = [];
 let rowsList = [], progEls = [], gHours = 3;
 
+const DAY = 24 * HOUR;
+const ARCHIVE_BACK = 14 * DAY;   // furthest back the guide goes (providers keep catch-up for up to 14 days)
 function initDays() {
   const days = $('#gDay'); days.replaceChildren();
+  // past days: only catch-up channels have programmes there
+  for (let i = -3; i < 0; i++) {
+    const d = new Date(); d.setDate(d.getDate() + i); d.setHours(18, 0, 0, 0);
+    days.append(el('option', { value: +d, textContent: (i === -1 ? 'yesterday' : d.toLocaleDateString([], { weekday: 'long' }).toLowerCase()) + ' (catch-up)' }));
+  }
   for (let i = 0; i < 4; i++) {
     const d = new Date(); d.setDate(d.getDate() + i); d.setHours(i === 0 ? 0 : 18, 0, 0, 0);
     days.append(el('option', { value: i === 0 ? 'now' : +d, textContent: i === 0 ? 'today' : i === 1 ? 'tomorrow' : d.toLocaleDateString([], { weekday: 'long' }).toLowerCase() }));
   }
+  days.value = 'now';   // the past days come first in the list
 }
 const nowStart = () => snap30(Date.now());
-const clampFrom = (ms) => Math.min(Math.max(ms, snap30(Date.now() - HOUR)), Date.now() + 70 * HOUR);
+const clampFrom = (ms) => Math.min(Math.max(ms, snap30(Date.now() - ARCHIVE_BACK)), Date.now() + 70 * HOUR);
 function jump(ms) { gFrom = clampFrom(ms); loadGuide(true); }
 $('#gNow').onclick = () => { $('#gDay').value = 'now'; jump(nowStart()); };
 $('#gPrev').onclick = () => jump(gFrom - 2 * HOUR);
@@ -252,7 +260,7 @@ async function loadGuide(reset = true) {
     const rowsEl = $('#rows');
     rowsEl.querySelector('.sentinel')?.remove();
     r.rows.forEach((row, i) => {
-      rowsList.push({ id: row.id, name: row.name, logo: row.logo });
+      rowsList.push({ id: row.id, name: row.name, logo: row.logo, archive: row.archive || 0 });
       rowsEl.append(buildRow(row, r, M, i));
     });
     gOffset += r.rows.length;
@@ -293,12 +301,17 @@ function buildRow(row, r, M, i) {
 
 const isSched = (cid, p) => gSched.some((x) => x.channelId === cid && x.start === p.s);
 
+// A programme the provider still has in its catch-up archive (ended, or on now: start over).
+const inArchive = (row, p, now = Date.now()) => !!row.archive && p.s < now && p.s >= now - row.archive * DAY;
+
 function progTile(row, p, r, M) {
   const s = Math.max(p.s, r.from), e = Math.min(p.e, r.to);
   const w = (e - s) / 60000 * M.ppm - 2;
   const now = Date.now();
   const airing = p.s <= now && p.e > now;
-  const b = el('button', { type: 'button', className: 'prog' + (airing ? ' now' : '') + (isSched(row.id, p) ? ' sched' : ''), title: p.t },
+  const past = p.e <= now, arch = past && inArchive(row, p, now);
+  const b = el('button', { type: 'button', className: 'prog' + (airing ? ' now' : '') + (past ? ' past' : '') + (arch ? ' arch' : '') + (isSched(row.id, p) ? ' sched' : ''),
+    title: p.t + (arch ? ' (catch-up)' : '') },
     el('span', { className: 'ti', textContent: p.t }), w >= 110 ? el('span', { className: 'tm', textContent: clock(p.s) }) : null);
   b.style.left = (s - r.from) / 60000 * M.ppm + 'px';
   b.style.width = Math.max(4, w) + 'px';
@@ -346,10 +359,18 @@ function openMenu(ev, row, p, tile) {
     el('b', { textContent: p.t }),
     el('div', { className: 'muted', textContent: `${row.name} · ${dayLabel(p.s)} ${clock(p.s)} to ${clock(p.e)}${airing ? ' · on now' : ''}` }),
     p.d ? el('p', { textContent: p.d }) : null)];
+  const ended = p.e <= now, arch = inArchive(row, p, now);
   if (airing) items.push(act('watch now', 'go', () => playChannel(row)));
+  if (airing && arch) items.push(act('⟲ start over (from the beginning)', '', () => playCatchup(row, p)));
+  if (ended && arch) {
+    items.push(act('▶ watch (catch-up)', 'go', () => playCatchup(row, p)));
+    items.push(act('record from the catch-up archive', '', () => recordCatchup(row, p), true));
+  }
+  if (ended && !arch) items.push(el('div', { className: 'muted note', textContent: row.archive ? `Older than the ${row.archive}-day catch-up archive of ${row.name}.` : `${row.name} has no catch-up archive, so ended programmes can't be replayed.` }));
+  if (row.archive) items.push(act(`⟲ catch-up list for ${row.name}`, '', () => openCatchup(row)));
   items.push(act('copy m3u link for ' + row.name, '', () => shareChannel(row)));
   if (existing) items.push(act('cancel this recording', '', () => unschedule(existing, tile)));
-  else {
+  else if (!ended) {
     items.push(act(airing ? 'record from now' : 'record', '', () => schedule(row, p, 'none', tile), true));
     items.push(act('record every day at this time', '', () => schedule(row, p, 'daily', tile), true));
     items.push(act('record every week at this time', '', () => schedule(row, p, 'weekly', tile), true));
@@ -390,36 +411,113 @@ async function unschedule(s, tile) {
    ============================================================ */
 let hls = null, stageChan = null;
 const video = $('#video');
+// Live streams start on the PC: ffmpeg connects to the provider and converts the first segment before
+// the playlist exists (the server waits up to 30 s), and the request then crosses the tunnel. hls.js's
+// defaults give up on the first playlist after 20 s, and a stream that ffmpeg restarts mid-show answers
+// the next playlist reload just as slowly, so allow for both.
+const HLS_CONFIG = {
+  liveSyncDurationCount: 3, maxBufferLength: 30,
+  manifestLoadPolicy: { default: { maxTimeToFirstByteMs: Infinity, maxLoadTimeMs: 45000,
+    timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+    errorRetry: { maxNumRetry: 2, retryDelayMs: 2000, maxRetryDelayMs: 8000 } } },
+  playlistLoadPolicy: { default: { maxTimeToFirstByteMs: 40000, maxLoadTimeMs: 45000,
+    timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+    errorRetry: { maxNumRetry: 3, retryDelayMs: 1000, maxRetryDelayMs: 8000 } } },
+};
+const RESTART_LIMIT = 6;          // full player restarts in a row before we stop and ask
+const STALL_MS = 25000;           // no picture progress this long while playing = stuck
+const FIRST_PICTURE_MS = 75000;   // before the first picture: server start (30 s) + tunnel + first segments
+let play = null;                  // the current source: { src, restarts, timers }
+function clearPlayTimers() { if (play) { clearTimeout(play.retry); clearInterval(play.watch); } }
 function stopVideo() {
   if (window.saveProgress) saveProgress();   // movies/episodes: remember where playback stopped
-  video.onerror = video.ontimeupdate = video.onpause = video.onended = video.onloadedmetadata = null;
+  clearPlayTimers(); play = null;
+  video.onerror = video.ontimeupdate = video.onpause = video.onended = video.onloadedmetadata = video.onplaying = null;
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute('src'); video.load();
+  $('#stStatus').replaceChildren();
 }
-function attach(src) {
+const status = (m, retry) => {
+  $('#stStatus').replaceChildren(m || '', retry ? el('button', { type: 'button', className: 'solid', textContent: 'try again', onclick: () => play && restartPlayer(true) }) : '');
+};
+// The server explains a failed start in its JSON body ({ error, detail }); show that, not "networkError".
+function hlsErrorText(d) {
+  const x = d.networkDetails;
+  let body = '';
+  try { body = x && typeof x.responseText === 'string' ? x.responseText : ''; } catch { /* responseType not text */ }
+  try { const j = JSON.parse(body); if (j && j.error) return j.error + (j.detail ? ': ' + j.detail : ''); } catch { /* not JSON */ }
+  const code = d.response && d.response.code;
+  if (code === 401 || code === 403) return 'The server refused the stream (signed out?). Reload the page.';
+  if (code) return `The server replied HTTP ${code} (${d.details})`;
+  if (/TimeOut/i.test(d.details)) return 'The server took too long to start the stream';
+  return 'Could not reach the server (' + d.details + ')';
+}
+// A fatal hls.js error leaves the player dead: hls.startLoad() does not re-request a playlist that never
+// loaded, so the old "retrying" spun forever. Rebuild the player instead, backing off, then stop and ask.
+function restartPlayer(manual) {
+  if (!play) return;
+  const p = play;
+  clearTimeout(p.retry);
+  if (manual) p.restarts = 0;
+  if (hls) { hls.destroy(); hls = null; }
+  startHls(p);
+}
+function failPlayer(why) {
+  const p = play;
+  if (!p) return;
+  if (hls) { hls.destroy(); hls = null; }
+  p.restarts++;
+  if (p.restarts > RESTART_LIMIT) { status(`Playback stopped. ${why}.`, true); return; }
+  const wait = Math.min(15000, 1000 * 2 ** p.restarts);
+  status(`${why}. Retrying in ${Math.round(wait / 1000)} s (attempt ${p.restarts} of ${RESTART_LIMIT})…`);
+  clearTimeout(p.retry);
+  p.retry = setTimeout(() => { if (play === p) restartPlayer(false); }, wait);
+}
+function startHls(p) {
+  const h = hls = new Hls({ ...HLS_CONFIG, ...(p.hlsExtra || {}) });
+  h.loadSource(p.src); h.attachMedia(video);
+  h.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+  h.on(Hls.Events.FRAG_BUFFERED, () => { if (hls === h) p.progressAt = Date.now(); });
+  h.on(Hls.Events.ERROR, (_, d) => {
+    if (hls !== h) return;
+    console.warn('hls', d.type, d.details, d.fatal ? '(fatal)' : '', d.response || '');
+    if (!d.fatal) return;
+    if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !p.mediaRecovered) { p.mediaRecovered = true; h.recoverMediaError(); return; }
+    failPlayer(d.type === Hls.ErrorTypes.NETWORK_ERROR ? hlsErrorText(d) : 'Playback failed (' + d.details + ')');
+  });
+}
+function attach(src, opts = {}) {
   stopVideo();
   src = media(src);
-  const status = (m) => { $('#stStatus').textContent = m; };
-  status('Starting stream… the first picture takes about 10 seconds.');
-  video.onplaying = () => status('');
+  status(opts.status || 'Starting stream… the first picture takes about 10 seconds.');
   if (src.includes('.m3u8') && window.Hls && Hls.isSupported()) {
-    hls = new Hls({ liveSyncDurationCount: 3, maxBufferLength: 30 });
-    hls.loadSource(src); hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
-    hls.on(Hls.Events.ERROR, (_, d) => {
-      if (!d.fatal) return;
-      if (d.type === Hls.ErrorTypes.NETWORK_ERROR) { status('Connection hiccup, retrying…'); setTimeout(() => hls && hls.startLoad(), 2000); }
-      else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-      else status('Playback failed: ' + d.details);
-    });
-  } else { video.src = src; video.play().catch(() => {}); }
+    const p = play = { src, restarts: 0, progressAt: Date.now(), lastTime: -1, hlsExtra: opts.hls };
+    video.onplaying = () => { if (play === p) { p.restarts = 0; p.mediaRecovered = false; status(''); } };
+    // Watchdog: hls.js can sit without a fatal error (a restarted ffmpeg numbers its segments from 0
+    // again, the tunnel drops a request silently). If the picture has not moved for STALL_MS while the
+    // viewer has not paused, rebuild the player.
+    p.watch = setInterval(() => {
+      if (play !== p || !hls) return;
+      const t = video.currentTime;
+      if (t !== p.lastTime) { p.lastTime = t; if (!video.paused) p.progressAt = Date.now(); return; }
+      if (video.paused && video.readyState >= 2) { p.progressAt = Date.now(); return; }   // paused by the viewer
+      if (Date.now() - p.progressAt > (t > 0 ? STALL_MS : FIRST_PICTURE_MS)) {
+        p.progressAt = Date.now();
+        failPlayer('The stream stalled');
+      }
+    }, 5000);
+    startHls(p);
+  } else {
+    video.onplaying = () => status('');
+    video.src = src; video.play().catch(() => {});
+  }
 }
-function openStage(title, actions, src) {
+function openStage(title, actions, src, opts) {
   $('#stTitle').textContent = title;
   $('#stActions').replaceChildren(...actions);
   $('#stNext').replaceChildren();
   $('#stage').hidden = false;
-  attach(src);
+  attach(src, opts);
   $('#stClose').focus({ preventScroll: true });
 }
 function closeStage() { stopVideo(); $('#stage').hidden = true; stageChan = null; }
@@ -453,7 +551,8 @@ function playChannel(ch) {
     catch (e) { toast(e.message, true); }
   };
   const share = el('button', { type: 'button', textContent: '⧉ copy m3u link', title: 'Copy the provider stream link (includes your provider login)', onclick: () => shareChannel(ch) });
-  openStage(ch.name, [favBtn, share, sel, rec,
+  const rewind = ch.archive ? el('button', { type: 'button', textContent: '⟲ catch-up', title: `Programmes from the last ${ch.archive} day${ch.archive > 1 ? 's' : ''}`, onclick: () => openCatchup(ch) }) : null;
+  openStage(ch.name, [favBtn, rewind, share, sel, rec,
     el('button', { type: 'button', textContent: '▲ previous', onclick: () => zap(-1) }),
     el('button', { type: 'button', textContent: '▼ next', onclick: () => zap(1) })],
   `/live/${encodeURIComponent(ch.id)}/index.m3u8`);
@@ -464,6 +563,84 @@ function playChannel(ch) {
     $('#stNext').replaceChildren(...upcoming.map((e, i) => el('div', {},
       el('b', { textContent: e.title }), el('span', { className: 'muted', textContent: `${i === 0 && e.start <= n ? 'now · ' : ''}${clock(e.start)} to ${clock(e.end)}` }))));
   }).catch(() => {});
+}
+
+/* ============================================================
+   CATCH-UP: the provider's archive of past programmes
+   ============================================================ */
+const catchupSrc = (ch, s, e) => `/catchup/${encodeURIComponent(ch.id)}/${s}/${e}/index.m3u8`;
+const floorMin = (ms) => Math.floor(ms / 60000) * 60000;
+
+// p: { t, d, s, e } as in the guide. Programmes on now replay from their start up to the present.
+function playCatchup(ch, p) {
+  stageChan = null;
+  const s = floorMin(p.s), e = p.e;
+  const ended = e <= Date.now();
+  const rec = ended ? el('button', { type: 'button', className: 'rec', textContent: '● record this', onclick: () => recordCatchup(ch, p) }) : null;
+  openStage(`${p.t} · ${ch.name}`, [
+    el('button', { type: 'button', textContent: '● back to live', onclick: () => playChannel(ch) }),
+    el('button', { type: 'button', textContent: '⟲ catch-up list', onclick: () => openCatchup(ch) }),
+    el('button', { type: 'button', textContent: '⟲ start over', onclick: () => { video.currentTime = 0; video.play().catch(() => {}); } }),
+    rec], catchupSrc(ch, s, e),
+  { hls: { startPosition: 0 }, status: "Fetching from your provider's archive… the first picture takes up to 30 seconds." });
+  $('#stNext').replaceChildren(el('div', {}, el('b', { textContent: p.t }),
+    el('span', { className: 'muted', textContent: `${dayLabel(p.s)} ${clock(p.s)} to ${clock(p.e)} · catch-up${ended ? '' : ' (still on: plays up to now)'}` })),
+    p.d ? el('div', {}, el('span', { className: 'muted', textContent: p.d })) : '');
+}
+
+async function recordCatchup(ch, p, opts = {}) {
+  try {
+    const r = await api('/api/record', { method: 'POST', body: { channelId: ch.id, title: p.t, archive: { start: p.s, end: p.e }, pad: opts.pad !== false } });
+    toast(`Recording ${p.t} from the catch-up archive. It saves faster than real time and shows under recordings.`);
+    pollStatus();
+    return r;
+  } catch (e) { toast(e.message, true); }
+}
+
+// The channel's catch-up list (newest first, by day), plus a free time range for anything the guide misses.
+async function openCatchup(ch) {
+  const current = showSheet(`catch-up · ${ch.name}`, { meta: [`the last ${ch.archive} day${ch.archive > 1 ? 's' : ''}`, 'watch or record anything still in your provider\'s archive'] });
+  $('#shBody').replaceChildren(el('div', { className: 'muted', textContent: 'loading the archive…' }));
+  let r;
+  try { r = await api('/api/catchup/' + encodeURIComponent(ch.id)); }
+  catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
+  if (!current()) return;
+  const body = [];
+  if (r.listingError) body.push(el('div', { className: 'muted', textContent: `The provider's archive list did not load (${r.listingError}); showing the guide instead.` }));
+  if (!r.items.length) body.push(el('div', { className: 'muted', textContent: 'No programme listings for this channel. Use a time range below.' }));
+  let day = '';
+  for (const it of r.items) {
+    const d = dayLabel(it.start);
+    if (d !== day) { day = d; body.push(el('div', { className: 'cu-day', textContent: d === dayLabel(Date.now()) ? 'today' : d })); }
+    const p = { t: it.title || 'Untitled', d: it.desc, s: it.start, e: it.end };
+    const missing = it.archived === false && !it.airing;
+    body.push(el('div', { className: 'ep cu' + (missing ? ' gone' : '') },
+      el('div', { className: 'et' }, el('span', { textContent: p.t }),
+        el('small', { className: missing ? 'err' : '', textContent: `${clock(it.start)} to ${clock(it.end)}${it.airing ? ' · on now' : ''}${missing ? ' · the provider says this one is not archived' : ''}` })),
+      el('button', { type: 'button', className: 'solid', textContent: it.airing ? '⟲ start over' : '▶ watch', onclick: () => { sheetClose(); playCatchup(ch, p); } }),
+      it.airing ? null : el('button', { type: 'button', textContent: '● record', onclick: () => recordCatchup(ch, p) })));
+  }
+  body.push(customRange(ch, r.from));
+  $('#shBody').replaceChildren(...body);
+}
+
+// Any stretch of the archive: e.g. a game that ran past its guide slot.
+function customRange(ch, from) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const local = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const start = el('input', { type: 'datetime-local', min: local(from), max: local(Date.now()), value: local(floorMin(Date.now() - 3 * HOUR)), 'aria-label': 'Start time' });
+  const mins = el('input', { type: 'number', min: 1, max: 720, step: 1, value: 180, 'aria-label': 'Length in minutes' });
+  const pick = () => {
+    const s = floorMin(new Date(start.value).getTime()), m = Math.round(+mins.value);
+    if (!(s > 0) || !(m > 0)) { toast('Pick a start time and a length', true); return null; }
+    return { t: `${ch.name} ${dayLabel(s)} ${clock(s)}`, d: '', s, e: Math.min(s + m * 60000, Date.now()) };
+  };
+  return el('div', { className: 'cu-range' },
+    el('div', { className: 'cu-day', textContent: 'any time range' }),
+    el('div', { className: 'row' }, el('label', {}, 'from ', start), el('label', {}, 'minutes ', mins)),
+    el('div', { className: 'row' },
+      el('button', { type: 'button', textContent: '▶ watch', onclick: () => { const p = pick(); if (p) { sheetClose(); playCatchup(ch, p); } } }),
+      el('button', { type: 'button', textContent: '● record', onclick: () => { const p = pick(); if (p) recordCatchup(ch, p, { pad: false }); } })));
 }
 
 /* ---------- keyboard (desktop speed) ---------- */
@@ -492,6 +669,10 @@ async function pollStatus() {
 }
 let activeSig = '';
 function activeInfo(r) {
+  if (r.archive) {
+    const total = (r.archive.end - r.archive.start) / 1000;
+    return `${fmtSize(r.bytes)} · from catch-up (aired ${stamp(r.archive.start)}) · ${Math.min(100, Math.round(r.archive.done / total * 100))}% saved${r.status === 'processing' ? ' · removing commercials…' : ''}`;
+  }
   return `${fmtSize(r.bytes)} · started ${stamp(r.startedAt)}${r.endAt ? ' · ends ' + clock(r.endAt) : ''}${r.status === 'processing' ? ' · removing commercials…' : ''}`;
 }
 function renderActive(s) {
@@ -676,13 +857,21 @@ async function loadSettings() {
     el('div', { className: 'muted', textContent: 'Away from home: use the LuxxeTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
   paintAbout(sys);
 }
+const webAppLine = el('div', { className: 'muted' });
 function paintAbout(sys) {
   $('#about').replaceChildren(el('h2', { textContent: 'about luxxetv' }),
     el('div', { className: 'muted', textContent: `Server: ${sys.serverName}` }),
     el('div', { className: 'muted', textContent: `Version: ${sys.version}` }),
     el('div', { className: 'muted', textContent: `Commit: ${sys.commit}` }),
     el('div', { className: 'muted', textContent: `Environment: ${sys.environment}` }),
-    el('div', { className: 'muted', textContent: `Build date: ${sys.buildDate ? new Date(sys.buildDate).toLocaleDateString() : 'development build'}` }));
+    el('div', { className: 'muted', textContent: `Build date: ${sys.buildDate ? new Date(sys.buildDate).toLocaleDateString() : 'development build'}` }),
+    webAppLine);
+  // In the web app the page comes from the website, not the PC, and is released separately from the server.
+  if (Remote.cloud && !webAppLine.textContent) {
+    fetch('/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((v) => {
+      if (v && v.version) webAppLine.textContent = `Web app: ${v.version} (${v.commit || '?'}, ${v.buildDate ? new Date(v.buildDate).toLocaleDateString() : '?'})`;
+    }).catch(() => {});
+  }
 }
 
 /* ---------- remote access: tunnel, cloud link, pairing, members ---------- */
