@@ -1,5 +1,5 @@
 'use strict';
-/* LuxxeTV movies, TV shows and downloads. Loaded after app.js and shares its helpers ($, el, api, toast, view, openStage...). */
+/* PulseTV movies, TV shows and downloads. Loaded after app.js and shares its helpers ($, el, api, toast, view, openStage...). */
 
 const money = (n) => (n >= 1e9 ? '$' + (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? '$' + Math.round(n / 1e6) + 'M' : '$' + Math.round(n / 1e3) + 'K');
 const LIB = {
@@ -49,13 +49,22 @@ function toggleCatPanel(v) {
       .then(() => loadLibCats(v)).then(() => { loadLib(v, true); if (v === 'shows') TV.dcStale = true; })
       .catch((e) => toast(e.message, true));
   };
+  const REGION = { foreign: 'not American', english: 'UK / CA / AU', us: 'American' };
   const render = () => {
     const f = filter.value.toLowerCase();
     list.replaceChildren(...L.cats.filter((c) => c.name.toLowerCase().includes(f)).map((c) => {
       const cb = el('input', { type: 'checkbox', checked: !c.hidden, onchange: () => { c.hidden = !cb.checked; save(); } });
-      return el('label', {}, cb, el('span', { textContent: c.name }), el('small', { textContent: c.count }));
+      const tag = c.blocked ? 'filtered: ' + (REGION[c.region] || 'region') : REGION[c.region] || '';
+      return el('label', { className: c.blocked ? 'blocked' : '', title: c.blocked ? 'Left out by the region filter (Settings → movies & tv shows)' : '' }, cb, el('span', { textContent: c.name }),
+        tag ? el('em', { className: 'rg ' + (c.region || ''), textContent: tag }) : null, el('small', { textContent: c.count }));
     }));
   };
+  // One tap: hide every category whose name says it is not from the United States.
+  const hideForeign = el('button', { type: 'button', textContent: 'hide non-American', title: 'Hide every category named for another country or language', onclick: () => {
+    const n = L.cats.filter((c) => (c.region === 'foreign' || c.region === 'english') && !c.hidden).length;
+    L.cats.forEach((c) => { if (c.region === 'foreign' || c.region === 'english') c.hidden = true; });
+    render(); save(); toast(n ? `${n} non-American ${n === 1 ? 'category' : 'categories'} hidden` : 'No other non-American categories found');
+  } });
   const bulk = (hide) => el('button', { type: 'button', textContent: hide ? 'hide all' : 'show all', onclick: () => {
     const f = filter.value.toLowerCase();
     L.cats.forEach((c) => { if (c.name.toLowerCase().includes(f)) c.hidden = hide; });
@@ -63,7 +72,7 @@ function toggleCatPanel(v) {
   } });
   filter.oninput = render;
   summary.textContent = `${L.cats.filter((c) => !c.hidden).length} of ${L.cats.length} categories shown · untick to hide`;
-  panel.replaceChildren(el('div', { className: 'row' }, filter, bulk(false), bulk(true)), summary, list);
+  panel.replaceChildren(el('div', { className: 'row wrap' }, filter, bulk(false), bulk(true), hideForeign), summary, list);
   render();
   panel.hidden = false; btn.setAttribute('aria-expanded', 'true');
 }
@@ -83,15 +92,18 @@ async function loadLib(v, reset, keep) {
   r.items.forEach((it) => grid.append(libCard(v, it)));
   L.n = (reset || keep ? 0 : L.n) + r.items.length;
   $(`#${v}More`).hidden = L.n >= r.total;
-  if (!r.total) grid.replaceChildren(el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'nothing found' })));
+  if (!r.total) grid.replaceChildren(el('div', { className: 'empty' }, el('div', { className: 'big', textContent: r.checking ? 'checking titles…' : 'nothing found' })));
   let note = `${r.total} ${v === 'movies' ? 'movies' : 'shows'}`;
+  let poll = 0;
+  if (r.checking) { note += ` · checking ${r.checking} more against TMDB (mainstream / parental filters)…`; poll = 4000; }
   const bo = r.boxoffice;
   if (bo && $(`#${v}Sort`).value === 'boxoffice') {
     if (!bo.enabled) note += ' · add a TMDB API key in Settings to rank by box office (showing by rating for now)';
-    else if (bo.pending) { note += ` · looking up box office numbers for ${bo.pending} of these…`; libPoll = setTimeout(() => view === v && loadLib(v, false, true), 3500); }
+    else if (bo.pending) { note += ` · looking up box office numbers for ${bo.pending} of these…`; poll = 3500; }
     else if (bo.lastError) note += ' · box office lookup problem: ' + bo.lastError;
   }
   $(`#${v}Note`).textContent = note;
+  if (poll) libPoll = setTimeout(() => view === v && loadLib(v, false, true), poll);
 }
 
 function libCard(v, it) {
@@ -148,7 +160,7 @@ async function openSheet(v, it) {
   if (v === 'movies') {
     const current = showSheet(it.name, { poster: it.logo, meta, plot: 'loading movie info…', actions: [
       el('button', { type: 'button', className: 'solid', textContent: '▶ watch now', onclick: () => { sheetClose(); playVod('m-' + it.id, it.ext, it.name); } }),
-      el('button', { type: 'button', textContent: '⬇ download', onclick: () => { queue({ type: 'movie', id: it.id }, it.name); sheetClose(); } })] });
+      Parental.locked() ? null : el('button', { type: 'button', textContent: '⬇ download', onclick: () => { queue({ type: 'movie', id: it.id }, it.name); sheetClose(); } })] });
     let m;
     try { m = await api('/api/vod/movie/' + encodeURIComponent(it.id)); }
     catch (e) { if (current()) $('#shPlot').textContent = 'Movie info is unavailable: ' + e.message; return; }
@@ -263,13 +275,13 @@ $('#dlClear').onclick = async () => { await api('/api/downloads/clear', { method
 
 /* ---------- watch in the browser ---------- */
 // Where you left off is saved on the PC (shared by every device) for movies ("m-<id>") and episodes ("e-<id>").
-let prog = null;   // { key, ended, lastSave }
+let prog = null;   // { key, ended, lastSave, extra }
 const hms = (t) => { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
 function persistProgress() {
   const p = prog;
   if (!p || !(video.currentTime > 5 || p.ended)) return;
   const dur = Number.isFinite(video.duration) ? video.duration : 0;
-  const body = { pos: Math.floor(video.currentTime), dur: Math.floor(dur) };
+  const body = { pos: Math.floor(video.currentTime), dur: Math.floor(dur), ...(p.extra || {}) };
   if (p.ended) body.watched = true;
   p.lastSave = Date.now();
   api('/api/progress/' + p.key, { method: 'PUT', body }).catch(() => {});
@@ -277,8 +289,9 @@ function persistProgress() {
 window.saveProgress = () => { persistProgress(); prog = null; };   // called by stopVideo()
 
 // Hook the player up to progress saving; resume where this was left (only where the file is seekable).
-function trackProgress(key, seekable, onEnded) {
-  prog = { key, ended: false, lastSave: Date.now() };
+// extra: saved with the position (an episode's show and "S1E2" label, for continue watching on the tv shows home).
+function trackProgress(key, seekable, onEnded, extra) {
+  prog = { key, ended: false, lastSave: Date.now(), extra };
   const mine = prog;
   video.ontimeupdate = () => { if (prog === mine && Date.now() - mine.lastSave > 15000) persistProgress(); };
   video.onpause = () => { if (prog === mine && !video.ended) persistProgress(); };
@@ -294,9 +307,12 @@ function trackProgress(key, seekable, onEnded) {
 
 // Plain mp4/webm is streamed straight from the provider (seekable). Anything else, or anything the browser
 // rejects, is converted to H.264/AAC HLS by ffmpeg on the PC. "no sound?" switches to the converted stream manually.
-// opts.local: a downloaded copy (played from the PC, no provider connection); opts.onEnded: what to do afterwards.
+// opts.local: a downloaded copy (played from the PC, no provider connection); opts.onEnded: what to do afterwards;
+// opts.series / opts.label: the episode's show (parental controls check it) and "S1E2" for continue watching.
 function playVod(key, ext, title, extraActions = [], opts = {}) {
-  const q = ext ? '?ext=' + encodeURIComponent(ext) : '';
+  const qs = [ext ? 'ext=' + encodeURIComponent(ext) : '', opts.series ? 's=' + encodeURIComponent(opts.series) : ''].filter(Boolean).join('&');
+  const q = qs ? '?' + qs : '';
+  const extra = opts.series ? { show: String(opts.series), label: opts.label || '' } : undefined;
   const direct = opts.local || `/vodplay/${key}/direct${q}`, hlsUrl = `/vodplay/${key}/index.m3u8${q}`;
   stageChan = null;
   let converted = false;
@@ -304,7 +320,7 @@ function playVod(key, ext, title, extraActions = [], opts = {}) {
     if (converted) return;
     converted = true;
     attach(hlsUrl);
-    trackProgress(key, false, opts.onEnded);
+    trackProgress(key, false, opts.onEnded, extra);
     $('#stStatus').textContent = why;
     video.onerror = () => { $('#stStatus').textContent = 'This video could not be played or converted.'; };
   };
@@ -312,7 +328,7 @@ function playVod(key, ext, title, extraActions = [], opts = {}) {
   const restart = el('button', { type: 'button', textContent: '⟲ start over', onclick: () => { video.currentTime = 0; video.play().catch(() => {}); } });
   const direct_ok = !!opts.local || /^(mp4|m4v|webm)$/i.test(ext || '');
   openStage(title, [...extraActions, restart, convBtn], direct_ok ? direct : hlsUrl);
-  trackProgress(key, direct_ok, opts.onEnded);
+  trackProgress(key, direct_ok, opts.onEnded, extra);
   if (direct_ok) video.onerror = () => convert('This file needs converting for the browser… the first picture takes up to 30 seconds.');
   else { converted = true; $('#stStatus').textContent = 'Converting for your browser… the first picture takes up to 30 seconds.'; }
 }
@@ -336,5 +352,5 @@ function playEpisode(show, flat, e) {
   } : null;
   playVod('e-' + ep.id, ep.ext, label,
     next ? [el('button', { type: 'button', textContent: '▶ next episode', onclick: () => playEpisode(show, flat, next) })] : [],
-    { local: ep.file ? `/dl?f=${encodeURIComponent(ep.file)}` : null, onEnded });
+    { local: ep.file && !Parental.locked() ? `/dl?f=${encodeURIComponent(ep.file)}` : null, onEnded, series: show.id, label: `S${ep.season}E${ep.num}` });
 }

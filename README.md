@@ -1,17 +1,17 @@
-# LuxxeTV
+# PulseTV
 
 Your own DVR for Xtream Codes (or M3U) IPTV, in two parts:
 
 | Part | What it does | Where it runs |
 |---|---|---|
-| **LuxxeTV Server** | Records, downloads, converts and serves the media (ffmpeg); keeps a secure tunnel open so you can reach it from anywhere; **updates itself** from the installer published on the website | A Windows PC (installer, tray app) or any Linux/macOS box (`npm run serve`) |
-| **LuxxeTV web app** | The whole UI: guide, live TV, recordings, movies & shows, downloads, settings, remote access, updates. Controls the server from any browser, phone or Tesla | **Firebase Hosting** (with Firebase Auth + a Firestore directory), next to the server installer and its update feed |
-| **LuxxeTV for Android TV** | The web app full screen on a TV, driven with the remote; signs in with only a pairing code; **picks up every web app release by itself** and updates its own APK from the website | Android TV / Google TV / Fire TV (`android/`, install from `<website>/tv`) |
+| **PulseTV Server** | Records, downloads, converts and serves the media (ffmpeg); keeps a secure tunnel open so you can reach it from anywhere; **updates itself** from the installer published on the website | A Windows PC (installer, tray app) or any Linux/macOS box (`npm run serve`) |
+| **PulseTV web app** | The whole UI: guide, live TV, recordings, movies & shows, downloads, settings, remote access, updates. Controls the server from any browser, phone or Tesla | **Firebase Hosting** (with Firebase Auth + a Firestore directory), next to the server installer and its update feed |
+| **PulseTV for Android TV** | The web app full screen on a TV, driven with the remote; signs in with only a pairing code; **picks up every web app release by itself** and updates its own APK from the website | Android TV / Google TV / Fire TV (`android/`, install from `<website>/tv`) |
 
 ```
  phone / Tesla / laptop                     Firebase (Google Cloud)
  ┌──────────────────────┐   sign in,        ┌──────────────────────────────────────┐
- │ LuxxeTV web app      │── find server ───▶│ Hosting: web app, /downloads/server/ │
+ │ PulseTV web app      │── find server ───▶│ Hosting: web app, /downloads/server/ │
  │ (https://<project>   │                   │ Auth: Google / email                 │
  │  .web.app)           │                   │ Firestore: server directory (address,│
  └──────────┬───────────┘                   │  version, members), pairing codes    │
@@ -24,14 +24,14 @@ Your own DVR for Xtream Codes (or M3U) IPTV, in two parts:
  └──────────┬───────────────────────────────┘               │
             ▼                                               │
  ┌──────────────────────────────────────────────────────────┴┐
- │ LuxxeTV Server (your PC): record · live HLS · VOD · files │
+ │ PulseTV Server (your PC): record · live HLS · VOD · files │
  └───────────────────────────────────────────────────────────┘
 ```
 
 Video never goes through Google: the web app talks to your server directly through the tunnel. Firebase only holds a small directory (your server's current tunnel address, version, which accounts are paired) so the web app can find it.
 
 ## Quick start
-1. **Install the server.** Open the web app, sign in, and download *LuxxeTV Server for Windows* on the pairing screen (or run `npm run serve` on Linux/macOS with Node 18+ and ffmpeg).
+1. **Install the server.** Open the web app, sign in, and download *PulseTV Server for Windows* on the pairing screen (or run `npm run serve` on Linux/macOS with Node 18+ and ffmpeg).
 2. **Set it up on the PC.** The server opens its own window the first time (later: tray icon → *Open on this PC*). Add your playlist under Settings and pick the save folders.
 3. **Pair.** On the PC: Settings → *remote access* → *Generate Pairing Code*. In the web app: sign in → enter the code. Done: the server shows up in the web app on every device you sign in on.
 
@@ -57,7 +57,7 @@ The server checks every minute that its public address still reaches it and rest
 - The **Android TV app** loads the web app live, reloads it after a release once nothing is playing, and installs newer APKs from `<website>/downloads/android/latest.json`. Details: **[docs/ANDROID_TV.md](docs/ANDROID_TV.md)**.
 - The **Windows server** checks `<website>/downloads/server/latest.yml` every 4 hours, downloads a newer installer in the background and installs it silently **when nothing is recording, about to record (15 min), playing, or shrinking a file**. It restarts on its own. Admins see the status under Settings → updates and can *install now* or turn automatic installs off.
 - A **headless server** (`npm run serve`) reports new versions in the same place with a download link.
-- The installer on the website is built by the *Release LuxxeTV* workflow for that site, so installed servers always update from the site they were downloaded from.
+- The installer on the website is built by the *Release PulseTV* workflow for that site, so installed servers always update from the site they were downloaded from.
 
 ## Features
 - Xtream Codes (server/user/pass) or M3U URL; category filter, search, EPG now/next
@@ -67,7 +67,7 @@ The server checks every minute that its public address still reaches it and rest
 - **Look:** Metro-style flat tiles, giant light lowercase headings, one accent color (pick it per device in Settings, plus night/day). Dim by default for a dark car cabin
 - Keyboard: `/` search, `Esc` close, Up/Down change channel in the player
 - **Show/hide categories** in Settings, under the playlist; applies to Live, Guide and every device
-- **Catch-up (rewind TV):** many Xtream providers keep the last 1–7 days of some channels (sports, the big networks). LuxxeTV reads which channels have it and for how long. On those channels:
+- **Catch-up (rewind TV):** many Xtream providers keep the last 1–7 days of some channels (sports, the big networks). PulseTV reads which channels have it and for how long. On those channels:
   - **In the guide**, go back with *‹ earlier* or the day picker (*yesterday (catch-up)*…). Ended programmes still in the archive are marked ⟲; tap one to **▶ watch (catch-up)** or **● record from the catch-up archive**. A programme on now offers **⟲ start over**.
   - **In the player**, *⟲ catch-up* opens the channel's archive list (newest first, from the provider's own list plus the guide), each with *watch* and *record*, and an **any time range** picker for anything the guide doesn't cover (e.g. a game that ran long).
   - Catch-up plays converted to H.264/AAC HLS, so it can be paused and sought within what has arrived. Recording from catch-up downloads faster than real time, adds the usual start/stop padding, saves to the recordings folder named after the programme and when it aired, and resumes where it stopped if the provider drops the connection. If the provider's archive ends early, what arrived is kept and the recording says how much.
@@ -83,9 +83,15 @@ The server checks every minute that its public address still reaches it and rest
 - Fragmented MP4: playable while recording, survives crashes; auto-reconnect and resume on stream drops
 - Optional GPU encoding (NVENC / QSV / AMF) auto-detected
 - **Movies & TV shows (Xtream VOD):** browse the provider's movie and series catalogs with search, category filter and sorting. Download a movie, a single episode, a whole season, or an entire show; files are saved as the provider sends them (unless you turn on shrinking) as `Movies/Title (Year).ext` in your **Download folder** and `Show/Season 01/Show - S01E02 - Title.ext` in your **TV show folder** (Plex/Jellyfin friendly). Click a movie to see its info (plot, cast, director, running time, trailer link; fuller with a TMDB key) before watching or downloading it.
-- **TV shows like Sonarr:** open a show and tap **＋ monitor** to have its episodes downloaded as soon as your provider has them. Choose what to monitor, as in Sonarr's *Add Series*: *all episodes*, *future episodes* (new ones only), *missing episodes*, *existing episodes*, *recent episodes* (last 90 days and new), *pilot episode*, *first season*, *latest season* or *none*, plus *monitor new seasons* and *specials*. Turn single seasons or episodes on or off with ◆ / ◇. Each episode shows whether it's downloaded, queued, downloading, missing or unmonitored. **TV shows → My shows** lists every monitored show with its counts; LuxxeTV checks the provider every few hours (Settings) or when you press *check provider now* / *search*. An episode you delete isn't downloaded again (Sonarr's *unmonitor deleted episodes*; can be turned off).
+- **TV shows like Sonarr:** open a show and tap **＋ monitor** to have its episodes downloaded as soon as your provider has them. Choose what to monitor, as in Sonarr's *Add Series*: *all episodes*, *future episodes* (new ones only), *missing episodes*, *existing episodes*, *recent episodes* (last 90 days and new), *pilot episode*, *first season*, *latest season* or *none*, plus *monitor new seasons* and *specials*. Turn single seasons or episodes on or off with ◆ / ◇. Each episode shows whether it's downloaded, queued, downloading, missing or unmonitored. **TV shows → My shows** lists every monitored show with its counts; PulseTV checks the provider every few hours (Settings) or when you press *check provider now* / *search*. An episode you delete isn't downloaded again (Sonarr's *unmonitor deleted episodes*; can be turned off).
 - **Watching shows:** your position in every episode and movie is saved on the PC, so any device resumes where you stopped. Watched episodes get a ✓ (tap ○/✓ to change it), the show offers *resume*, *next* or *play S1E1*, and the next episode starts by itself 8 seconds after one ends (cancel shows during the countdown). Episodes you've downloaded play from the PC and don't use a provider connection.
 - **Discover TV shows:** TV shows → *Discover* lists the shows on your provider that are trending, popular, airing now, getting new episodes or newly premiered (TMDB popularity and air dates; needs the TMDB key). Each show has its trending rank, rating, network and latest / next episode. Filter by *trending this week*, *airing now*, *new episodes (30 days)*, *new series* or *most popular*, and sort by popularity, trending rank, latest episode, rating or what your provider updated most recently. Open a show to play, monitor or download it.
+- **Netflix-style home (movies and TV shows → *Home*, the default tab):** a featured title with its backdrop, then rows of posters you scroll sideways: *Continue watching* (shared by every device, with progress; TV resumes at the episode you were on), *Top 10 this week* (ranked), *Popular*, *New on your provider*, *New releases* / *New episodes this week*, *Critically acclaimed* and genre rows (Action, Comedy, Thrillers, Dramas, Sci-fi, Family, Animation, Horror, Crime, Documentaries...). Rows come from TMDB's trending, popular, top-rated and genre lists, limited to titles your provider carries (matched by TMDB id, then title and year; 1080p copies preferred over 4K). Without a TMDB key the home shows your newest additions and biggest categories. *Browse all* is the full catalog with search, category filter and sorting.
+- **American and mainstream only (Settings → movies & tv shows):**
+  - *Show movies and tv shows from*: **the United States only** (default), US plus the UK, Canada, Australia, Ireland and New Zealand, or everywhere. Where a title comes from is read from the provider's naming (country / language tags such as `FR -`, `|IN|`, `[DE]`, `Movies - IT`, and category names such as *HINDI MOVIES*, *LATINO*, *K-Drama*, *Anime*) and from TMDB's production / origin countries once known. New categories the provider adds later are filtered automatically.
+  - *Mainstream filter*: **well-known titles only** (default; at least 300 TMDB votes for a movie, 150 for a show), only the biggest hits (3,000 / 1,000), or everything. Titles are checked against TMDB in the background (the library shows "checking N more…" while it works) and the result is cached on disk for a month. Needs the TMDB key; without one nothing is hidden for being obscure.
+  - The *categories* panel on *Browse all* marks each category *American*, *UK / CA / AU* or *not American* and has a one-tap **hide non-American** button that hides every category named for another country or language.
+- **Parental controls (Settings → parental controls):** choose a maturity level — *Little kids* (G, TV-Y, TV-G), *Older kids* (up to PG, TV-Y7, TV-PG), *Teens* (up to PG-13, TV-14) or *Adults* — and a 4-8 digit PIN. Every device is then locked: movies and shows above the level, unrated titles (unless you allow them), and adult categories and live channels are hidden everywhere (home, browse, search, discovery, release lists, the guide) and **refused by the server** if opened or played directly; downloads and monitoring need the PIN. Tap **🔒 kids** at the top and enter the PIN to unlock that device for a few hours (you choose how long); **🔓 lock** locks it again, and *lock every device now* re-locks all of them. Changing or turning off parental controls needs the PIN; wrong PINs lock the PIN prompt for a while. Forgot the PIN? *forgot PIN* in Settings clears it, but only on the server PC itself. Ratings are US certifications from TMDB (MPAA for movies, TV Parental Guidelines for shows), so parental controls need the TMDB key. Recordings of live TV are not rated and stay available.
 - **Show / hide VOD categories:** the *categories* button on the movies and TV shows pages lets you untick provider categories you don't want (other languages, adult, kids...). Hidden categories are left out of browsing, search and discovery; movies and TV are set separately.
 - **Separate TV folder:** Settings → tv shows → *TV show download folder* (blank = `<Download folder>\TV Shows`), with *season folders* on/off and the episode file name format (`Show - S01E02 - Title`, `Show - S01E02` or `S01E02 - Title`). Episodes you already have are still recognized after you change these.
 - **Download queue:** the Downloads tab shows progress, cancel, retry, play and delete, including watchlist downloads. The queue is saved to disk, so closing or restarting the app keeps it and interrupted transfers resume. Leftover `.part` files are listed under *unfinished downloads*, where you can resume or delete them. Free space on the download drive is shown at the top.
@@ -96,7 +102,7 @@ The server checks every minute that its public address still reaches it and rest
   - Each movie shows its **theater date** and **streaming (digital) date** for your country. If the studio hasn't announced a streaming date, an estimate (~45 days after theaters) is shown and marked *est.*
   - A green *On your provider* badge when the movie is already in your Xtream VOD library
   - Search any movie to add it
-- **Auto-download watchlist**: tap *＋ Download when available* and LuxxeTV checks your Xtream provider's movie library every few hours (configurable) and downloads the movie as soon as it appears, to `<Download folder>\Movies` by default (so they also appear in the Downloads tab). CAM/telesync copies are skipped; a 1080p copy is preferred over 4K; interrupted downloads resume. Downloaded MP4s play in the web player. Needs an Xtream Codes playlist (M3U playlists don't expose a movie library).
+- **Auto-download watchlist**: tap *＋ Download when available* and PulseTV checks your Xtream provider's movie library every few hours (configurable) and downloads the movie as soon as it appears, to `<Download folder>\Movies` by default (so they also appear in the Downloads tab). CAM/telesync copies are skipped; a 1080p copy is preferred over 4K; interrupted downloads resume. Downloaded MP4s play in the web player. Needs an Xtream Codes playlist (M3U playlists don't expose a movie library).
 - Web player: live TV is restreamed as H.264/AAC HLS (Tesla-compatible); recordings play with seeking
 - Provider credentials stay on the PC; the web UI only sees them when an admin copies a channel's provider link
 - Closing the window hides to tray so recordings and remote access keep running; the server starts with Windows
@@ -107,12 +113,12 @@ Needs Node 18+ and ffmpeg (auto-detected from PATH or `C:\ffmpeg\bin`; or set th
 ```bash
 npm install
 npm start             # Windows server app (Electron tray) in development
-npm run serve         # headless server (LUXXETV_DATA, PORT, LUXXETV_WEBSITE)
+npm run serve         # headless server (PULSETV_DATA, PORT, PULSETV_WEBSITE)
 npm test              # end-to-end: recording/playback + remote access (mock Xtream, TMDB, Firebase)
 npm run test:ui       # builds the web app and drives it in Chromium (needs Playwright)
 npm run build:web     # web app for Firebase Hosting -> dist-web/ (+ dist-android/ if present)
 cd android && ./gradlew testDebugUnitTest assembleDebug   # Android TV app (JDK 17 + Android SDK), see docs/ANDROID_TV.md
-npm run dist          # Windows installer + update feed -> dist/ (set LUXXETV_WEBSITE first)
+npm run dist          # Windows installer + update feed -> dist/ (set PULSETV_WEBSITE first)
 cd firebase && npm ci && npm run test:rules   # Firestore security rules on the emulator (needs Java)
 ```
 
@@ -129,7 +135,24 @@ The web app is a PWA: on the Firebase address (https) use **Settings → install
 ## Version
 The server's version, git commit, environment (Production for released builds) and build date are shown in **Settings → About**, with the web app's version (from `/version.json`) and, on a TV, the Android TV app's version. The TV app has its own version in `android/version.properties`. `npm run dist` stamps the commit, build date, environment and website into the installer.
 
+## Brand
+The logo is a flat hairline TV on the wall showing a program guide (teal = on now), with **PulseTV** set in Inter: *Pulse* light, *TV* semibold. Every version lives in `assets/brand/` (SVG sources, PNGs in `assets/brand/png/`):
+
+| File | Use |
+|---|---|
+| `pulsetv-logo*.svg` | primary logo: the TV with PulseTV under it (`-light` for light grounds, `-white` / `-black` one colour, `-on-black` with its ground) |
+| `pulsetv-horizontal*.svg` | TV beside the name, for headers and banners |
+| `pulsetv-wordmark*.svg` | the name only |
+| `pulsetv-mark*.svg` | the TV only; `-small` is a heavier 2-row cut for small sizes |
+| `pulsetv-app-icon*.svg` | square icons on the black ground (`-rounded`, `-maskable`, `-small`) |
+| `pulsetv-icon-16.svg` | pixel-drawn 16 px icon (favicon, tray) |
+
+They feed the app icons: `public/icons/*`, `public/favicon.ico`, `assets/icon.png` (window), `assets/icon.ico` (installer and .exe), `assets/tray.png` (+ `@2x`). To change the logo, edit `scripts/brand/build-brand.py` and run it (`pip install fonttools uharfbuzz pillow`, Playwright with Chromium, Inter installed or `INTER_DIR` set).
+
+### Renamed from LuxxeTV
+The app was called LuxxeTV before 2.4.0. A few internal names keep the old spelling so upgrades carry on without a reinstall: the Windows app id `com.luxxetv.dvr` (the update installs over the old version), the data folder `%APPDATA%\luxxetv`, existing `Videos\LuxxeTV` folders, and `LUXXETV_*` environment settings (now `PULSETV_*`; the old names still work), and the parental-controls header `X-Luxxe-Unlock` the web app sends (servers also accept `X-Pulse-Unlock`, so the web app can switch once every server runs 2.4.0). After the update the server re-registers *Start with Windows* for the renamed `PulseTV Server.exe`. The Firebase project id and the GitHub repository name are not changed by the app; rename those yourself if you want.
+
 ## Notes
-- Config/schedules live in `%APPDATA%\luxxetv` (`remote.json` holds the server's cloud identity and paired accounts). Live HLS temp files are in the system temp folder and deleted 30 s after you stop watching.
+- Config/schedules live in `%APPDATA%\luxxetv` (the folder keeps its name from before the PulseTV rename, so upgrades keep their settings; `remote.json` holds the server's cloud identity and paired accounts). Live HLS temp files are in the system temp folder and deleted 30 s after you stop watching.
 - Your provider may limit simultaneous connections: recording + watching = 2 connections. Watching or recording from catch-up uses one too.
 - Only record content you have the right to record.

@@ -1,5 +1,5 @@
 ---
-name: LuxxeTV
+name: PulseTV
 description: A household DVR and TV guide in the Metro typographic-tile tradition: flat tiles, giant light headings cropped at the edge, one accent that owns every live state.
 colors:
   ground-night: "#000000"
@@ -69,7 +69,11 @@ components:
     padding: "10px 18px"
 ---
 
-# Design System: LuxxeTV
+# Design System: PulseTV
+
+## Logo
+
+The mark is a flat hairline TV on the wall whose screen is a program guide: three rows of tiles, the ones on now in brand teal (`#0a8aa3`), later ones grey. It carries the system's grammar (flat tiles, 2px-style gaps, one accent) into the icon. The name is set *Pulse* in a light weight and *TV* in semibold teal. The logo keeps brand teal even when the user picks another accent. Below 24 px a pixel-drawn 16 px cut replaces the vector. Files and rules: `assets/brand/`, README › Brand.
 
 ## Overview
 

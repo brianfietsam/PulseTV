@@ -1,6 +1,7 @@
 'use strict';
 // Where each viewer left off in a movie or episode, stored on the PC so every device resumes at the same spot.
-// Keys are "e-<episodeId>" or "m-<movieId>"; an entry is { pos, dur, at, watched }.
+// Keys are "e-<episodeId>" or "m-<movieId>"; an entry is { pos, dur, at, watched } and, for episodes, the show (s)
+// and a short label ("S1E2") so the tv shows home can offer "continue watching".
 const fs = require('fs');
 const path = require('path');
 
@@ -25,12 +26,14 @@ class Progress {
     return out;
   }
 
-  set(key, { pos, dur, watched } = {}) {
+  set(key, { pos, dur, watched, show, label } = {}) {
     if (!Progress.valid(key)) throw new Error('Bad key');
     const prev = this.data[key] || {};
     const p = Math.max(0, +pos || 0), d = Math.max(0, +dur || 0) || prev.dur || 0;
     const e = { pos: p, dur: d, at: Date.now(), watched: watched !== undefined ? !!watched : !!prev.watched || (d > 0 && p / d >= WATCHED) };
     if (watched === false) e.pos = 0;
+    const s = /^\d{1,12}$/.test(String(show || '')) ? String(show) : prev.s;
+    if (s && key.startsWith('e-')) { e.s = s; e.label = typeof label === 'string' ? label.slice(0, 120) : prev.label || ''; }
     this.data[key] = e;
     this.dirty = true;
     this._trim();

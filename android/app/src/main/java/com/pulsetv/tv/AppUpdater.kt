@@ -1,4 +1,4 @@
-package com.luxxetv.tv
+package com.pulsetv.tv
 
 import android.app.AlertDialog
 import android.app.PendingIntent
@@ -23,7 +23,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Keeps the APK up to date from the LuxxeTV website (the same site the web app comes from):
+ * Keeps the APK up to date from the PulseTV website (the same site the web app comes from):
  *  1. reads <site>/downloads/android/latest.json shortly after start, then every 6 hours while open;
  *  2. downloads a newer APK in the background and checks its size, SHA-256, package name, version
  *     and signing key (Android refuses a different key anyway);
@@ -106,7 +106,7 @@ class AppUpdater(private val activity: MainActivity) {
             useCaches = false
             instanceFollowRedirects = true
             setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("User-Agent", "LuxxeTV-AndroidTV/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "PulseTV-AndroidTV/${BuildConfig.VERSION_NAME}")
         }
 
     private fun fetchText(url: String): String {
@@ -174,7 +174,7 @@ class AppUpdater(private val activity: MainActivity) {
 
     // ---------------- install ----------------
 
-    /** Offers the downloaded update, only while LuxxeTV is on screen and nothing is playing. */
+    /** Offers the downloaded update, only while PulseTV is on screen and nothing is playing. */
     private fun offer() {
         val (entry, apk) = ready ?: return
         if (!foreground || playing || offeredThisSession || dialog != null || activity.isFinishing) return
@@ -183,7 +183,7 @@ class AppUpdater(private val activity: MainActivity) {
             .setTitle(R.string.update_title)
             .setMessage(activity.getString(R.string.update_body, entry.versionName, BuildConfig.VERSION_NAME))
             .setPositiveButton(R.string.update_now) { _, _ -> install(apk) }
-            .setNegativeButton(R.string.update_later, null)    // asked again the next time LuxxeTV opens
+            .setNegativeButton(R.string.update_later, null)    // asked again the next time PulseTV opens
             .setOnDismissListener { dialog = null }
             .show()
         dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
@@ -239,7 +239,7 @@ class AppUpdater(private val activity: MainActivity) {
     }
 
     companion object {
-        const val TAG = "LuxxeTV.update"
+        const val TAG = "PulseTV.update"
         const val KEY_LAST_CHECK = "lastCheck"
         const val KEY_REOPEN = "reopenAfterUpdate"
         const val FIRST_CHECK_DELAY_MS = 20_000L

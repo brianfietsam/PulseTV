@@ -1,8 +1,8 @@
-name: Release LuxxeTV
+name: Release PulseTV
 
-# Manual release to the single LuxxeTV Firebase project. Nothing deploys on push.
+# Manual release to the single PulseTV Firebase project. Nothing deploys on push.
 #   1. runs the full CI suite on the chosen ref
-#   2. builds the Windows server installer pointing at the LuxxeTV website
+#   2. builds the Windows server installer pointing at the PulseTV website
 #   3. builds the Android TV app, signed with the release key (when the signing secrets are set)
 #   4. builds the web app with the installer + its update feed (/downloads/server/latest.yml)
 #      and the TV app + its update feed (/downloads/android/latest.json, <site>/tv)
@@ -11,9 +11,9 @@ name: Release LuxxeTV
 # app live (and reload it when idle), and install a newer APK when its versionCode goes up.
 #
 # Repository settings (Settings → Secrets and variables → Actions):
-#   variable FIREBASE_PROJECT           e.g. luxxetv
+#   variable FIREBASE_PROJECT           e.g. pulsetv
 #   secret   FIREBASE_SERVICE_ACCOUNT   service-account JSON key for that project
-#   optional variable LUXXETV_WEBSITE   custom domain (default https://<project>.web.app)
+#   optional variable PULSETV_WEBSITE   custom domain (default https://<project>.web.app; PULSETV_WEBSITE still works)
 #   secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #     sign the Android TV app (docs/ANDROID_TV.md). Without them the release publishes no TV app.
 # See docs/DEPLOY.md. Add required reviewers to the "production" environment for an approval step.
@@ -49,7 +49,7 @@ jobs:
         env:
           CONFIRM: ${{ inputs.confirm }}
           PROJECT: ${{ vars.FIREBASE_PROJECT }}
-          WEB: ${{ vars.LUXXETV_WEBSITE }}
+          WEB: ${{ vars.PULSETV_WEBSITE || vars.PULSETV_WEBSITE }}
           HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
           HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         run: |
@@ -86,8 +86,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Build installer
         env:
-          LUXXETV_WEBSITE: ${{ needs.config.outputs.website }}
-          LUXXETV_ENV: Production
+          PULSETV_WEBSITE: ${{ needs.config.outputs.website }}
+          PULSETV_ENV: Production
         run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
@@ -116,16 +116,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and sign the APK
         env:
-          LUXXETV_WEBSITE: ${{ needs.config.outputs.website }}
+          PULSETV_WEBSITE: ${{ needs.config.outputs.website }}
           GITHUB_SHA: ${{ needs.config.outputs.sha }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          LUXXETV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          LUXXETV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          LUXXETV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PULSETV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PULSETV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PULSETV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          export LUXXETV_KEYSTORE="$RUNNER_TEMP/luxxetv-release.jks"
-          trap 'rm -f "$LUXXETV_KEYSTORE"' EXIT
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$LUXXETV_KEYSTORE"
+          export PULSETV_KEYSTORE="$RUNNER_TEMP/pulsetv-release.jks"
+          trap 'rm -f "$PULSETV_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$PULSETV_KEYSTORE"
           (cd android && ./gradlew --no-daemon --stacktrace testReleaseUnitTest lintRelease assembleRelease)
           apk=android/app/build/outputs/apk/release/app-release.apk
           test -f "$apk" || { echo "::error::No signed APK (check the Android signing secrets)"; exit 1; }
@@ -169,11 +169,11 @@ jobs:
         with: { name: tv-app, path: tv-app }
       - name: Build web app with installer, TV app + update feeds
         env:
-          LUXXETV_ENV: Production
-          LUXXETV_INSTALLER_DIR: installer
-          LUXXETV_REQUIRE_INSTALLER: '1'
-          LUXXETV_ANDROID_DIR: tv-app
-          LUXXETV_REQUIRE_ANDROID: ${{ needs.config.outputs.android == 'true' && '1' || '' }}
+          PULSETV_ENV: Production
+          PULSETV_INSTALLER_DIR: installer
+          PULSETV_REQUIRE_INSTALLER: '1'
+          PULSETV_ANDROID_DIR: tv-app
+          PULSETV_REQUIRE_ANDROID: ${{ needs.config.outputs.android == 'true' && '1' || '' }}
           GITHUB_SHA: ${{ needs.config.outputs.sha }}
         run: node scripts/build-web.js
       - uses: google-github-actions/auth@v2
@@ -199,9 +199,9 @@ jobs:
           SHA: ${{ needs.config.outputs.sha }}
         run: |
           {
-            echo "## LuxxeTV $VERSION released"
+            echo "## PulseTV $VERSION released"
             echo "- Web app: $SITE"
-            echo "- Server installer: $SITE/downloads/server/LuxxeTV-Server-Setup-$VERSION.exe"
+            echo "- Server installer: $SITE/downloads/server/PulseTV-Server-Setup-$VERSION.exe"
             if [ -f dist-web/downloads/android/latest.json ]; then
               echo "- Android TV app $(node -p "require('./dist-web/downloads/android/latest.json').versionName"): $SITE/tv (installed TV apps update themselves)"
             else

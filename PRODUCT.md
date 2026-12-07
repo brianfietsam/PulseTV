@@ -7,7 +7,7 @@
 web
 
 ## Users
-A household shares one LuxxeTV Server running on a Windows PC (or a headless box). Everyone uses the LuxxeTV web app on Firebase Hosting, which reaches the server through a tunnel after a one-time pairing. In the living room, the same web app runs full screen in the LuxxeTV Android TV app, driven with a D-pad remote from the sofa. The owner sets it up and manages recordings at the desk (Electron window, mouse and keyboard). Household members watch live TV, browse the guide and play recordings from other screens: a parked Tesla (touchscreen Chromium browser, usually evenings), phones, tablets.
+A household shares one PulseTV Server running on a Windows PC (or a headless box). Everyone uses the PulseTV web app on Firebase Hosting, which reaches the server through a tunnel after a one-time pairing. The owner sets it up and manages recordings at the desk (Electron window, mouse and keyboard). Household members watch live TV, browse the guide and play recordings from other screens: a parked Tesla (touchscreen Chromium browser, usually evenings), phones, tablets. In the living room, the same web app runs full screen in the PulseTV Android TV app, driven with a D-pad remote from the sofa.
 
 ## Product Purpose
 Turn an IPTV (Xtream Codes / M3U) subscription into a personal DVR and a browser-playable TV service: browse channels by category, see what is on, watch live, record shows now or in the future, and play recordings back on any screen. Success: finding a channel and starting playback or a recording takes a few taps, from a car seat or a desk.

@@ -1,4 +1,5 @@
 'use strict';
+require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
 // Movie watchlist: periodically checks the Xtream VOD library and downloads marked movies as soon as they appear.
 const fs = require('fs');
 const path = require('path');
@@ -7,7 +8,7 @@ const { findMatch } = require('./vod');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const safe = (s) => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120);
-const IDLE_MS = +process.env.LUXXETV_DL_IDLE_MS || 90000;   // abort a stalled transfer after this long without data
+const IDLE_MS = +process.env.PULSETV_DL_IDLE_MS || 90000;   // abort a stalled transfer after this long without data
 const RETRIES = 6;
 // Distinct from the manual download queue's ".part", so both can fetch the same title into one folder safely.
 const PART = '.watch.part';

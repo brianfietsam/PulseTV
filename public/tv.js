@@ -1,5 +1,5 @@
 'use strict';
-/* TV mode: the LuxxeTV Android TV app (a WebView around this web app), or ?tv=1 in a browser.
+/* TV mode: the PulseTV Android TV app (a WebView around this web app), or ?tv=1 in a browser.
    - D-pad: arrow keys move focus to the nearest control in that direction (spatial navigation),
      kept inside whichever dialog is open. The player keeps Up/Down for changing channels.
    - Back (from the app), media and channel keys.
@@ -7,8 +7,8 @@
      so a release shows up on every TV without reinstalling anything.
    Nothing here runs outside TV mode. */
 const TvMode = (() => {
-  const native = window.LuxxeTVNative || null;           // bridge added by the Android app (android/)
-  let on = !!native || /LuxxeTV-AndroidTV/.test(navigator.userAgent);
+  const native = window.PulseTVNative || null;           // bridge added by the Android app (android/)
+  let on = !!native || /PulseTV-AndroidTV/.test(navigator.userAgent);
   try {
     const p = new URLSearchParams(location.search).get('tv');
     if (p === '1') sessionStorage.setItem('ltv.tv', '1');
@@ -33,7 +33,7 @@ const TvMode = (() => {
   /* ---------------- spatial navigation ---------------- */
   const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), video, [tabindex]:not([tabindex="-1"])';
   // The topmost open dialog wins; focus never leaves it with the D-pad.
-  const LAYERS = ['#picker', '#sheet', '#menu', '#stage', '#cloud', '#login'];
+  const LAYERS = ['#pinDlg', '#picker', '#sheet', '#menu', '#stage', '#cloud', '#login'];
   const scope = () => { for (const s of LAYERS) if (shown(s)) return q(s); return document.body; };
   const visible = (e) => {
     if (e.closest('[hidden]')) return false;
@@ -46,7 +46,9 @@ const TvMode = (() => {
   // the D-pad moves between whole cells. (The player has its own favorite button.)
   const OUTER = 'button, a[href], [tabindex]:not([tabindex="-1"])';
   const nested = (e) => { const p = e.parentElement && e.parentElement.closest(OUTER); return !!p && p !== e; };
-  const candidates = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((e) => !nested(e) && visible(e));
+  // tabindex=-1 / aria-hidden: mouse-only helpers (a row's ‹ › scroll arrows), not D-pad stops.
+  const skipped = (e) => e.getAttribute('tabindex') === '-1' || e.getAttribute('aria-hidden') === 'true';
+  const candidates = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((e) => !skipped(e) && !nested(e) && visible(e));
 
   // Nearest element in a direction: distance along the direction, plus a penalty for drifting sideways.
   function pick(from, dir, list) {
@@ -61,7 +63,8 @@ const TvMode = (() => {
         main = dir === 'ArrowRight' ? b.left - a.right : a.left - b.right;
         if (main < -a.width / 2) continue;                     // not in that direction
         overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-        side = overlap > 0 ? 0 : Math.abs((b.top + b.height / 2) - ac.y);
+        if (overlap <= 0) continue;                            // Left/Right stay on the same line (end of a row: stay)
+        side = 0;
       } else {
         main = dir === 'ArrowDown' ? b.top - a.bottom : a.top - b.bottom;
         if (main < -a.height / 2) continue;
@@ -156,6 +159,7 @@ const TvMode = (() => {
   /* ---------------- Back (called by the Android app) ---------------- */
   // Returns true when Back closed something; false means "nothing left to close" and the app may exit.
   T.back = () => {
+    if (shown('#pinDlg')) { q('#pinClose').click(); startFocus(scope()); return true; }
     if (shown('#picker')) { q('#pkClose').click(); return true; }
     if (shown('#sheet') || shown('#menu') || shown('#stage')) {
       dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -183,7 +187,7 @@ const TvMode = (() => {
   const CHECK_EVERY = 10 * 60000;
   let loaded = null;
   const fetchVersion = () => fetch('/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  const idle = () => !playing() && !shown('#stage') && !shown('#sheet') && !shown('#menu') && !shown('#picker') && !typing();
+  const idle = () => !playing() && !shown('#stage') && !shown('#sheet') && !shown('#menu') && !shown('#picker') && !shown('#pinDlg') && !typing();
   let pending = false;
   async function checkWeb() {
     const v = await fetchVersion();
@@ -195,15 +199,15 @@ const TvMode = (() => {
       location.reload();
     }
   }
-  if (window.LUXXE_MODE === 'cloud') {
+  if (window.PULSE_MODE === 'cloud') {
     checkWeb();
     setInterval(checkWeb, CHECK_EVERY);
-    // Coming back to the app (Home button, then LuxxeTV again) is a good moment to pick up a release.
+    // Coming back to the app (Home button, then PulseTV again) is a good moment to pick up a release.
     document.addEventListener('visibilitychange', () => { if (!document.hidden) checkWeb(); });
     setInterval(() => { if (pending && idle()) checkWeb(); }, 30000);
     try {
       const was = sessionStorage.getItem('ltv.tv.updated');
-      if (was != null) { sessionStorage.removeItem('ltv.tv.updated'); setTimeout(() => typeof toast === 'function' && toast(`LuxxeTV updated${was ? ' to ' + was : ''}`), 1500); }
+      if (was != null) { sessionStorage.removeItem('ltv.tv.updated'); setTimeout(() => typeof toast === 'function' && toast(`PulseTV updated${was ? ' to ' + was : ''}`), 1500); }
     } catch { /* ignore */ }
   }
   T.checkWeb = checkWeb;

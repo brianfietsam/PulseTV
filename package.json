@@ -1,13 +1,13 @@
 {
-  "name": "luxxetv",
-  "version": "2.3.0",
-  "description": "LuxxeTV Server - records and serves your IPTV, controlled from the LuxxeTV web app",
+  "name": "pulsetv",
+  "version": "2.5.0",
+  "description": "PulseTV Server - records and serves your IPTV, controlled from the PulseTV web app",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
     "serve": "node server/standalone.js",
     "mock": "node test/mock-xtream.js",
-    "test": "node test/e2e.js && node test/remote.js",
+    "test": "node test/e2e.js && node test/remote.js && node test/rename.js",
     "build:web": "node scripts/build-web.js",
     "predist": "node scripts/build-info.js",
     "dist": "node scripts/dist.js --win --publish never",
@@ -24,8 +24,8 @@
   },
   "build": {
     "appId": "com.luxxetv.dvr",
-    "productName": "LuxxeTV Server",
-    "executableName": "LuxxeTV Server",
+    "productName": "PulseTV Server",
+    "executableName": "PulseTV Server",
     "files": [
       "electron/**",
       "server/**",
@@ -39,21 +39,21 @@
       "target": [
         "nsis"
       ],
-      "icon": "assets/icon.png",
-      "artifactName": "LuxxeTV-Server-Setup-${version}.${ext}"
+      "icon": "assets/icon.ico",
+      "artifactName": "PulseTV-Server-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "runAfterFinish": true,
-      "shortcutName": "LuxxeTV Server",
+      "shortcutName": "PulseTV Server",
       "deleteAppDataOnUninstall": false
     },
     "publish": [
       {
         "provider": "generic",
-        "url": "${env.LUXXETV_WEBSITE}/downloads/server",
+        "url": "${env.PULSETV_WEBSITE}/downloads/server",
         "channel": "latest"
       }
     ],

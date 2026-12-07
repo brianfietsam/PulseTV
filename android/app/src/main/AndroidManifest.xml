@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Lets the app install its own updates from the LuxxeTV website (AppUpdater.kt). -->
+    <!-- Lets the app install its own updates from the PulseTV website (AppUpdater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- An Android TV / Google TV / Fire TV app, but it also installs on phones and tablets. -->
@@ -17,7 +17,7 @@
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="false"
         android:supportsRtl="true"
-        android:theme="@style/Theme.LuxxeTV">
+        android:theme="@style/Theme.PulseTV">
 
         <activity
             android:name=".MainActivity"
@@ -34,7 +34,7 @@
         <!-- Result of an update install (PackageInstaller session). -->
         <receiver android:name=".InstallReceiver" android:exported="false" />
 
-        <!-- After an update installs, open LuxxeTV again if it was open when the update started. -->
+        <!-- After an update installs, open PulseTV again if it was open when the update started. -->
         <receiver android:name=".UpdatedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

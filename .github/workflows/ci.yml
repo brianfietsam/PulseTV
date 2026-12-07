@@ -1,7 +1,7 @@
 name: CI
 
 # Every pull request and every push to main: test and build only. Nothing is deployed here;
-# releases are manual (Actions → Release LuxxeTV).
+# releases are manual (Actions → Release PulseTV).
 on:
   push:
     branches: [main]
@@ -40,6 +40,8 @@ jobs:
         run: node test/e2e.js
       - name: Remote access tests (mock Firebase, tunnel, pairing, sessions, updates)
         run: node test/remote.js
+      - name: Rename compatibility (LUXXETV_ settings, existing folders)
+        run: node test/rename.js
 
   web-ui:
     name: Web app in a browser (cloud mode)
@@ -111,16 +113,16 @@ jobs:
           echo "$badging" | head -5
           name=$(sed -n 's/^versionName=//p' android/version.properties)
           code=$(node -p "const [a,b,c]='$name'.split('.').map(Number); a*10000+b*100+c")
-          echo "$badging" | grep -q "package: name='com.luxxetv.tv' versionCode='$code' versionName='$name'" || { echo "::error::APK is not com.luxxetv.tv $name ($code)"; exit 1; }
-          echo "$badging" | grep -q "leanback-launchable-activity: name='com.luxxetv.tv.MainActivity'" || { echo "::error::APK has no Android TV launcher entry"; exit 1; }
+          echo "$badging" | grep -q "package: name='com.pulsetv.tv' versionCode='$code' versionName='$name'" || { echo "::error::APK is not com.pulsetv.tv $name ($code)"; exit 1; }
+          echo "$badging" | grep -q "leanback-launchable-activity: name='com.pulsetv.tv.MainActivity'" || { echo "::error::APK has no Android TV launcher entry"; exit 1; }
           echo "$badging" | grep -q "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" || { echo "::error::APK cannot install its own updates"; exit 1; }
           "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -q 'android:banner' || { echo "::error::APK has no TV banner"; exit 1; }
-          echo "OK: com.luxxetv.tv $name ($code), TV launcher, banner, self-update permission"
+          echo "OK: com.pulsetv.tv $name ($code), TV launcher, banner, self-update permission"
       - name: Package and publish it the way a release does
         run: |
           node scripts/android-feed.js android/app/build/outputs/apk/debug/app-debug.apk dist-android
-          LUXXETV_REQUIRE_ANDROID=1 node scripts/build-web.js >/dev/null
-          test -f dist-web/downloads/android/LuxxeTV-TV.apk
+          PULSETV_REQUIRE_ANDROID=1 node scripts/build-web.js >/dev/null
+          test -f dist-web/downloads/android/PulseTV-AndroidTV.apk
           node -e "const v=require('./dist-web/version.json'); if(!v.tvApp||!v.tvApp.versionCode) process.exit(1); console.log('version.json tvApp', v.tvApp)"
       - uses: actions/upload-artifact@v4
         with:
@@ -145,22 +147,22 @@ jobs:
       - name: Build installer
         run: npm run dist
         env:
-          LUXXETV_WEBSITE: https://luxxetv-ci.invalid
-          LUXXETV_ENV: CI
+          PULSETV_WEBSITE: https://pulsetv-ci.invalid
+          PULSETV_ENV: CI
       - name: Installer and update feed present
         shell: bash
         run: |
           ls -la dist
           v=$(node -p "require('./package.json').version")
-          test -f "dist/LuxxeTV-Server-Setup-$v.exe"
+          test -f "dist/PulseTV-Server-Setup-$v.exe"
           grep -q "^version: $v" dist/latest.yml
-          grep -q "path: LuxxeTV-Server-Setup-$v.exe" dist/latest.yml
-          echo "Installer LuxxeTV-Server-Setup-$v.exe and latest.yml OK"
+          grep -q "path: PulseTV-Server-Setup-$v.exe" dist/latest.yml
+          echo "Installer PulseTV-Server-Setup-$v.exe and latest.yml OK"
       - name: Install silently, start the app, check the server answers
         shell: pwsh
         run: |
           $v = node -p "require('./package.json').version"
-          $setup = "dist\LuxxeTV-Server-Setup-$v.exe"
+          $setup = "dist\PulseTV-Server-Setup-$v.exe"
           "runner image: $env:ImageOS $env:ImageVersion"
           # Five installs in a row: a fresh install, then four over it (what an auto-update does).
           # Every one must succeed; on a crash, print Windows' own record of what crashed.
@@ -177,7 +179,7 @@ jobs:
               throw "install #$n failed with exit code $($p.ExitCode)"
             }
           }
-          $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'LuxxeTV Server.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'PulseTV Server.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 2 | Select-Object FullName; throw 'installed app not found' }
           "installed at $($exe.FullName)"
           $app = Start-Process -FilePath $exe.FullName -PassThru
@@ -195,4 +197,4 @@ jobs:
           "running version $($about.version) commit $($about.commit) environment $($about.environment)"
           if ($about.version -ne $v) { throw "installed app reports $($about.version), expected $v" }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
-          Get-Process -Name 'LuxxeTV Server' -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process -Name 'PulseTV Server' -ErrorAction SilentlyContinue | Stop-Process -Force

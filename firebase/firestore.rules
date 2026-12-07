@@ -1,5 +1,5 @@
 rules_version = '2';
-// LuxxeTV cloud directory. See server/remote.js for the full design.
+// PulseTV cloud directory. See server/remote.js for the full design.
 //  - A server signs in anonymously; its uid is its server id. Only it writes servers/{id} and its pairing codes.
 //  - People sign in with Google or email. Only they write their own users/{uid} documents and grants.
 //  - A TV (the Android TV app) may instead sign in anonymously and pair with only a pairing code. It is

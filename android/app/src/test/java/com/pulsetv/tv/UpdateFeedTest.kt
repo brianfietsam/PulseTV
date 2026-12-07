@@ -1,4 +1,4 @@
-package com.luxxetv.tv
+package com.pulsetv.tv
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,13 +10,13 @@ import java.io.File
 class UpdateFeedTest {
     private val sha = "a".repeat(64)
     private fun feed(
-        file: String = "LuxxeTV-TV-1.0.1.apk", code: Int = 10001, name: String = "1.0.1",
+        file: String = "PulseTV-AndroidTV-1.0.1.apk", code: Int = 10001, name: String = "1.0.1",
         sha256: String = sha, bytes: Long = 1234,
     ) = """{"versionName":"$name","versionCode":$code,"file":"$file","sha256":"$sha256","bytes":$bytes,"commit":"abc1234"}"""
 
     @Test fun parsesWhatAndroidFeedJsWrites() {
         val e = UpdateFeed.parse(feed())
-        assertEquals(UpdateFeed.Entry("1.0.1", 10001, "LuxxeTV-TV-1.0.1.apk", sha, 1234), e)
+        assertEquals(UpdateFeed.Entry("1.0.1", 10001, "PulseTV-AndroidTV-1.0.1.apk", sha, 1234), e)
     }
 
     @Test fun onlyAHigherVersionCodeIsAnUpdate() {
@@ -44,7 +44,7 @@ class UpdateFeedTest {
     @Test fun urlsAreUnderTheWebsite() {
         val e = UpdateFeed.parse(feed())
         assertEquals("https://x.web.app/downloads/android/latest.json", UpdateFeed.feedUrl("https://x.web.app/"))
-        assertEquals("https://x.web.app/downloads/android/LuxxeTV-TV-1.0.1.apk", UpdateFeed.apkUrl("https://x.web.app", e))
+        assertEquals("https://x.web.app/downloads/android/PulseTV-AndroidTV-1.0.1.apk", UpdateFeed.apkUrl("https://x.web.app", e))
     }
 
     @Test fun aDownloadMustMatchSizeAndHash() {

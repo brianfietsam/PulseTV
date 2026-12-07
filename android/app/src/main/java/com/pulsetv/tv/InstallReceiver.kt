@@ -1,4 +1,4 @@
-package com.luxxetv.tv
+package com.pulsetv.tv
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -38,5 +38,5 @@ class InstallReceiver : BroadcastReceiver() {
         }
     }
 
-    companion object { const val ACTION = "com.luxxetv.tv.INSTALL_RESULT" }
+    companion object { const val ACTION = "com.pulsetv.tv.INSTALL_RESULT" }
 }

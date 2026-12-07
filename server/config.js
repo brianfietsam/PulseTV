@@ -4,10 +4,18 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
+// Default media folders. A PC that recorded before the PulseTV rename keeps its LuxxeTV folders.
+const videos = path.join(os.homedir(), 'Videos');
+const mediaDir = (name) => {
+  const legacy = path.join(videos, name.replace('PulseTV', 'LuxxeTV'));
+  try { if (fs.statSync(legacy).isDirectory()) return legacy; } catch { /* none */ }
+  return path.join(videos, name);
+};
+
 const DEFAULTS = {
   source: { type: 'xtream', server: '', username: '', password: '', m3uUrl: '' },
-  recordDir: path.join(os.homedir(), 'Videos', 'LuxxeTV'),
-  downloadDir: path.join(os.homedir(), 'Videos', 'LuxxeTV Downloads'),
+  recordDir: mediaDir('PulseTV'),
+  downloadDir: mediaDir('PulseTV Downloads'),
   tvDir: '',                 // TV show downloads; blank = <downloadDir>/TV Shows
   tvSeasonFolders: true,     // TV Shows/Show/Season 01/...
   tvNaming: 'standard',      // standard "Show - S01E02 - Title" | short "Show - S01E02" | episode "S01E02 - Title"
@@ -35,6 +43,9 @@ const DEFAULTS = {
   hiddenCategories: [],
   hiddenMovieCategories: [], // VOD categories left out of the movies page
   hiddenSeriesCategories: [],// ...and of the tv shows page and discovery
+  vodRegion: 'us',           // movies & tv shows from: us (United States only) | english (+ UK, CA, AU, NZ, IE) | all
+  vodMainstream: 'mainstream',// mainstream (well-known titles, needs TMDB) | hits (only the biggest) | all
+  parental: { enabled: false, level: 'older', blockUnrated: true, relockHours: 4, pinSalt: '', pinHash: '', epoch: 1 },
   favorites: [],
   epgUrl: '',                // optional XMLTV override; blank = auto
   tmdbRegion: 'US',          // country used for theatrical / streaming release dates

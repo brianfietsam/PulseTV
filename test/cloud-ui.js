@@ -45,7 +45,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   if (!fs.existsSync(path.join(WEB, 'mode.js'))) throw new Error('Run npm run build:web first');
   const ff = findFfmpeg('');
   const fb = await startMockFirebase();
-  Object.assign(process.env, { LUXXETV_IDENTITY_BASE: fb.base, LUXXETV_SECURETOKEN_BASE: fb.base, LUXXETV_FIRESTORE_BASE: fb.base, LUXXETV_TUNNEL_NOCHECK: '1' });
+  Object.assign(process.env, { PULSETV_IDENTITY_BASE: fb.base, PULSETV_SECURETOKEN_BASE: fb.base, PULSETV_FIRESTORE_BASE: fb.base, PULSETV_TUNNEL_NOCHECK: '1' });
   const xport = await freePort();
   const mock = await startMock(xport, ff.path);
 
@@ -60,7 +60,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   const siteUrl = `http://127.0.0.1:${site.address().port}`;
-  process.env.LUXXETV_ALLOWED_ORIGINS = siteUrl;
+  process.env.PULSETV_ALLOWED_ORIGINS = siteUrl;
 
   const { start } = require('../server');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ltv-ui-'));
@@ -72,6 +72,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
     port, recordDir: path.join(tmp, 'rec'), downloadDir: path.join(tmp, 'media'),
     source: { type: 'xtream', server: `http://127.0.0.1:${xport}`, username: 'u', password: 'p' },
+    tmdbKey: 'testkey', tmdbBase: `http://127.0.0.1:${xport}/tmdb`,
     remote: { tunnel: 'manual', publicUrl: pub, website: fb.base, serverName: 'Test PC' },
   }));
   const app = await start({ dataDir, port });
@@ -83,12 +84,15 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript((b) => { window.LUXXE_FIRESTORE_BASE = b; }, fb.base);
+  await page.addInitScript((b) => { window.PULSE_FIRESTORE_BASE = b; }, fb.base);
   const tok = fb.personToken('dave');
   await page.route('https://www.gstatic.com/firebasejs/**', (route) => {
     const body = route.request().url().endsWith('firebase-auth.js') ? FAKE_AUTH(tok) : FAKE_APP;
     route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body });
   });
+  // TMDB posters and backdrops: a flat placeholder (no internet in tests).
+  await page.route('https://image.tmdb.org/**', (route) => route.fulfill({ status: 200, contentType: 'image/svg+xml',
+    body: `<svg xmlns="http://www.w3.org/2000/svg" width="342" height="513"><rect width="100%" height="100%" fill="#${(route.request().url().length * 2654435761 % 0xffffff).toString(16).padStart(6, '0')}"/></svg>` }));
   // The tunnel: requests to the server's public address arrive "from the internet".
   await page.route(`${pub}/**`, (route) => route.continue({ headers: { ...route.request().headers(), 'x-forwarded-for': '198.51.100.9' } }));
 
@@ -211,6 +215,50 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     await page.locator('#updatePanel').screenshot({ path: path.join(process.env.SHOT_DIR, 'update-panel.png') });
   }
 
+  // ---- movies & tv shows home (Netflix-style rows) and parental controls, through the tunnel ----
+  const local = (u, body, method = 'PUT') => fetch(`http://127.0.0.1:${port}${u}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await page.click('#pivot [data-view="movies"]');
+  await page.click('#mvLists [data-list="home"]');
+  await page.waitForSelector('#mvHome .hero', { timeout: 30000 });
+  ok((await page.textContent('#mvHome .hero h2')) === 'Big Blockbuster' && await page.locator('#mvHome .hrow').count() >= 3, 'movies home: featured title and rows');
+  ok(await page.locator('#mvHome .hrow[aria-label="Top 10 movies this week"] .rank').first().textContent() === '1', 'movies home: top 10 row ranked');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'movies-home.png') });
+  await page.click('#mvHome .hrow .card');
+  await page.waitForSelector('#sheet:not([hidden])');
+  await page.waitForFunction(() => /very big film/.test(document.querySelector('#shPlot').textContent));
+  ok(true, 'a poster opens the movie info panel');
+  await page.click('#shClose');
+  await page.click('#pivot [data-view="shows"]');
+  await page.click('#tvLists [data-list="home"]');
+  await page.waitForSelector('#tvHome .hrow .card', { timeout: 30000 });
+  ok((await page.textContent('#tvHome')).includes('Space Show'), 'tv shows home lists the provider’s popular show');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'shows-home.png') });
+
+  ok((await local('/api/parental', { enabled: true, newPin: '2468', level: 'little' })).enabled, 'parental controls turned on (little kids)');
+  await page.reload();
+  await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
+  await page.click('#pivot [data-view="movies"]');
+  await page.waitForSelector('#mvHome .kidsbar', { timeout: 30000 });
+  ok(await page.isVisible('#plock.on') && !(await page.locator('#mvHome .hero').count()) && !(await page.textContent('#mvHome')).includes('Big Blockbuster'), 'locked device: PG-13 movie hidden, lock shown');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'movies-locked.png') });
+  await page.click('#plock');
+  await page.waitForSelector('#pinDlg:not([hidden])');
+  await page.fill('#pinIn', '1111'); await page.click('#pinForm button.solid');
+  await page.waitForFunction(() => /Wrong PIN/.test(document.querySelector('#pinErr').textContent));
+  ok(true, 'wrong PIN refused');
+  await page.fill('#pinIn', '2468'); await page.click('#pinForm button.solid');
+  await page.waitForSelector('#mvHome .hero', { timeout: 30000 });
+  ok(await page.isHidden('#pinDlg') && !(await page.locator('#plock.on').count()), 'the PIN unlocks this device (header goes through the tunnel)');
+  const vodReq = page.waitForResponse((r) => r.url().includes('/vodplay/m-100/direct'), { timeout: 30000 });
+  await page.click('#mvHome .hero button.solid');
+  const vr = await vodReq;
+  ok(/[?&]pu=/.test(vr.url()) && [200, 206].includes(vr.status()), `unlocked video link carries the unlock (HTTP ${vr.status()})`);
+  await page.click('#stClose');
+  await page.click('#plock');
+  await page.waitForSelector('#mvHome .kidsbar', { timeout: 30000 });
+  ok(await page.isVisible('#plock.on'), 'locking again restores parental controls on this device');
+  await local('/api/parental', { pin: '2468', enabled: false });
+
   // a reload reuses the saved session (no pairing again)
   await page.reload();
   await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
@@ -222,7 +270,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.waitForSelector('#clSignin:not([hidden])');
   ok(true, 'sign out returns to the sign-in screen');
 
-  // ---- TV mode: the Android TV app (WebView with window.LuxxeTVNative) ----
+  // ---- TV mode: the Android TV app (WebView with window.PulseTVNative) ----
   {
     const ctx = await browser.newContext({ viewport: { width: 960, height: 540 } });
     const tv = await ctx.newPage();
@@ -230,9 +278,9 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     tv.on('pageerror', (e) => errors.push('[tv] ' + e.message));
     tv.on('dialog', (d) => d.accept());
     await tv.addInitScript((b) => {
-      window.LUXXE_FIRESTORE_BASE = b;
+      window.PULSE_FIRESTORE_BASE = b;
       window.__playing = [];
-      window.LuxxeTVNative = { deviceName: () => 'Living Room TV', appVersion: () => '1.0.0', setPlaying: (p) => window.__playing.push(p) };
+      window.PulseTVNative = { deviceName: () => 'Living Room TV', appVersion: () => '1.0.0', setPlaying: (p) => window.__playing.push(p) };
     }, fb.base);
     const tvTok = fb.deviceToken('tv1');
     await tv.route('https://www.gstatic.com/firebasejs/**', (route) => {
@@ -279,6 +327,25 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     const aboutTv = await tv.waitForFunction(() => /Android TV app: 1\.0\.0/.test(document.querySelector('#about').textContent), null, { timeout: 10000 }).then(() => true).catch(() => false);
     ok(aboutTv, 'TV app: settings → about shows the TV app version');
     ok(/this TV \(Living Room TV\), with a pairing code/.test(await tv.textContent('#acWho')), 'TV app: account panel says the TV is paired with a code');
+
+    // Movies home (Netflix-style rows): from the featured title down into a row of posters, along it, open one, Back.
+    await tv.click('#pivot [data-view="movies"]');
+    await tv.click('#mvLists [data-list="home"]');
+    await tv.waitForSelector('#mvHome .hrow .card', { timeout: 30000 });
+    await tv.focus('#mvHome .hero .solid');
+    let inRow = false;
+    for (let i = 0; i < 4 && !inRow; i++) { await tv.keyboard.press('ArrowDown'); inRow = await tv.evaluate(() => !!document.activeElement.closest('#mvHome .strip')); }
+    ok(inRow, 'TV app: D-pad goes down from the featured title into a row of posters');
+    const lastInRow = await tv.evaluate(() => { const st = document.activeElement.closest('.strip'); st.lastElementChild.focus(); return st.lastElementChild.title; });
+    await tv.keyboard.press('ArrowRight');
+    ok(await tv.evaluate(() => document.activeElement.title) === lastInRow, 'TV app: Right at the end of a row of posters stays there');
+    await tv.evaluate(() => document.querySelector('#pivot [data-view="guide"]').focus());
+    await tv.keyboard.press('ArrowRight');
+    ok(await tv.evaluate(() => document.activeElement.dataset.view) === 'movies', 'TV app: Right moves along a line (top menu: guide → movies)');
+    await tv.evaluate(() => [...document.querySelectorAll('#mvHome .strip .card')].find((c) => c.title === 'Big Blockbuster').focus());
+    await tv.keyboard.press('Enter');
+    await tv.waitForSelector('#sheet:not([hidden]), #pinDlg:not([hidden])', { timeout: 15000 });
+    ok(await tv.evaluate(() => TvMode.back()) === true && await tv.isHidden('#sheet') && await tv.isHidden('#pinDlg'), 'TV app: OK opens a poster, Back closes it');
     await tv.click('#pivot [data-view="guide"]');
 
     // A web release while the TV is idle: the page reloads itself onto the new version.
@@ -290,7 +357,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
       const reloaded = tv.waitForEvent('load', { timeout: 15000 }).then(() => true).catch(() => false);
       await tv.evaluate(() => TvMode.checkWeb()).catch(() => {});   // the page reloads under it
       ok(await reloaded, 'TV app: a new web release reloads the idle app');
-      const said = await tv.waitForFunction(() => /LuxxeTV updated to 9\.9\.9/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 }).then(() => true).catch(() => false);
+      const said = await tv.waitForFunction(() => /PulseTV updated to 9\.9\.9/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 }).then(() => true).catch(() => false);
       ok(said, 'TV app: it says it was updated');
       await tv.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
       ok(true, 'TV app: after the reload it reconnects to the server by itself');

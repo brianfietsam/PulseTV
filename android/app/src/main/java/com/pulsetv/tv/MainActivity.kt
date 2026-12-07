@@ -1,4 +1,4 @@
-package com.luxxetv.tv
+package com.pulsetv.tv
 
 import android.annotation.SuppressLint
 import android.annotation.TargetApi
@@ -28,7 +28,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * LuxxeTV on Android TV: the LuxxeTV web app (Firebase Hosting) in a full-screen WebView.
+ * PulseTV on Android TV: the PulseTV web app (Firebase Hosting) in a full-screen WebView.
  * The web app is loaded live, so every web release reaches the TV without a new APK
  * (public/tv.js also reloads it after a release, once nothing is playing).
  * The APK itself updates from the same website: see [AppUpdater].
@@ -70,9 +70,9 @@ class MainActivity : Activity() {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             // The web app switches to TV mode (D-pad navigation, pairing-code sign-in) on this.
-            userAgentString = "$userAgentString LuxxeTV-AndroidTV/${BuildConfig.VERSION_NAME}"
+            userAgentString = "$userAgentString PulseTV-AndroidTV/${BuildConfig.VERSION_NAME}"
         }
-        web.addJavascriptInterface(WebBridge(this), "LuxxeTVNative")
+        web.addJavascriptInterface(WebBridge(this), "PulseTVNative")
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
 
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         updater.close()
-        web.removeJavascriptInterface("LuxxeTVNative")
+        web.removeJavascriptInterface("PulseTVNative")
         web.destroy()
         super.onDestroy()
     }
@@ -178,7 +178,7 @@ class MainActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame || sameSite(request.url)) return false
-            // Only the LuxxeTV website runs inside the app (it alone sees window.LuxxeTVNative).
+            // Only the PulseTV website runs inside the app (it alone sees window.PulseTVNative).
             try { startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             catch (e: ActivityNotFoundException) { Toast.makeText(this@MainActivity, R.string.leaving_site, Toast.LENGTH_SHORT).show() }
             return true
@@ -239,5 +239,5 @@ class MainActivity : Activity() {
         web.requestFocus()
     }
 
-    companion object { const val TAG = "LuxxeTV" }
+    companion object { const val TAG = "PulseTV" }
 }

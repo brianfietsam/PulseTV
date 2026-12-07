@@ -1,5 +1,5 @@
 'use strict';
-// Security rules for the LuxxeTV cloud directory (firebase/firestore.rules), against the real emulator.
+// Security rules for the PulseTV cloud directory (firebase/firestore.rules), against the real emulator.
 const fs = require('fs');
 const path = require('path');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
@@ -12,7 +12,7 @@ const MIN = 60000;
 (async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8189').split(':');
   const env = await initializeTestEnvironment({
-    projectId: 'demo-luxxetv',
+    projectId: 'demo-pulsetv',
     firestore: { host, port: +port, rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8') },
   });
   const anon = (uid) => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }).firestore();

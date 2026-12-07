@@ -1,5 +1,5 @@
 'use strict';
-/* LuxxeTV web UI: category rail + time-ruled guide + player. No build step. */
+/* PulseTV web UI: category rail + time-ruled guide + player. No build step. */
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -24,13 +24,21 @@ const prefs = {
   set(k, v) { try { localStorage.setItem('ltv.' + k, v); } catch { /* private mode */ } },
 };
 
+// Parental controls: this device's unlock (from entering the PIN), sent with every request until it expires.
+const unlockToken = () => { try { const t = JSON.parse(prefs.get('unlock', 'null')); return t && t.expiresAt > Date.now() ? t.token : ''; } catch { return ''; } };
+// Sent under its pre-rename name: servers older than 2.4.0 only allow X-Luxxe-Unlock through CORS.
+// Servers from 2.4.0 also accept X-Pulse-Unlock; switch once every server has updated.
+const unlockHeaders = () => { const t = unlockToken(); return t ? { 'X-Luxxe-Unlock': t } : {}; };
+// Video elements cannot send headers: the unlock goes in the URL.
+const withUnlock = (p) => { const t = unlockToken(); return t && p && p.startsWith('/') && /^\/(vodplay|live|dl)\b/.test(p) ? p + (p.includes('?') ? '&' : '?') + 'pu=' + encodeURIComponent(t) : p; };
+
 // Every call goes through Remote: same origin on the PC, or the paired server's tunnel in the web app.
 async function api(url, opts = {}, retried = false) {
   let r;
   try {
-    r = await fetch(Remote.url(url), { ...opts, headers: { 'Content-Type': 'application/json', ...Remote.headers(), ...(opts.headers || {}) },
+    r = await fetch(Remote.url(url), { ...opts, headers: { 'Content-Type': 'application/json', ...Remote.headers(), ...unlockHeaders(), ...(opts.headers || {}) },
       body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body });
-  } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your LuxxeTV server' : e.message); }
+  } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your PulseTV server' : e.message); }
   if (r.status === 401) {
     if (Remote.cloud) { if (!retried && await Remote.reauth()) return api(url, opts, true); throw new Error('Please sign in'); }
     fetch('/api/auth').then((x) => x.json()).then(showLogin, () => showLogin()); throw new Error('Please sign in');
@@ -39,7 +47,7 @@ async function api(url, opts = {}, retried = false) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-const media = (p) => Remote.media(p);   // video sources and download links (token in the URL in the web app)
+const media = (p) => Remote.media(withUnlock(p));   // video sources and download links (token in the URL in the web app)
 
 let toastTimer;
 function toast(msg, bad) {
@@ -828,7 +836,7 @@ async function loadSettings() {
   Remote.paintAccount();
   const adminUser = Remote.role === 'admin';
   $('#setForm').hidden = !adminUser;
-  loadRemote(); loadUpdate();
+  loadRemote(); loadUpdate(); loadParental();
   if (!adminUser) { $('#urls').hidden = true; const sys = await api('/api/system').catch(() => null); if (sys) paintAbout(sys); return; }
   const [c, sys, tv] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/shows').catch(() => null)]);
   const opts = (sel, map, val) => { if (map) $(sel).replaceChildren(...Object.entries(map).map(([value, textContent]) => el('option', { value, textContent }))); $(sel).value = val; };
@@ -841,6 +849,7 @@ async function loadSettings() {
   $('#sPass').placeholder = c.source.passwordSet ? '(saved, leave blank to keep)' : '';
   $('#sDlDir').value = c.downloadDir; $('#sTmdb').placeholder = c.tmdbKeySet ? '(saved, leave blank to keep)' : '(not set)';
   $('#sTmdb').value = ''; $('#sClearTmdb').checked = false;
+  $('#sVodRegion').value = c.vodRegion || 'us'; $('#sVodMain').value = c.vodMainstream || 'mainstream';
   $('#sRegion').value = c.tmdbRegion || 'US'; $('#sMovieDir').value = c.movieDir || ''; $('#sMovieHrs').value = c.movieCheckHours;
   $('#sShrink').value = String(c.shrinkGB || 0);
   if (!$('#sShrink').value) { $('#sShrink').append(el('option', { value: c.shrinkGB, textContent: `Shrink to about ${c.shrinkGB} GB` })); $('#sShrink').value = String(c.shrinkGB); }
@@ -855,13 +864,13 @@ async function loadSettings() {
   $('#urls').hidden = Remote.cloud;
   $('#urls').replaceChildren(el('h2', { textContent: 'open on your tesla or phone' }),
     el('div', { className: 'muted', textContent: `At home (same Wi-Fi): http://<this-PC-IP>:${sys.port}/   (this page: ${location.origin})` }),
-    el('div', { className: 'muted', textContent: 'Away from home: use the LuxxeTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
+    el('div', { className: 'muted', textContent: 'Away from home: use the PulseTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
   paintAbout(sys);
 }
 const webAppLine = el('div', { className: 'muted' });
 const tvAppLine = el('div', { className: 'muted' });
 function paintAbout(sys) {
-  $('#about').replaceChildren(el('h2', { textContent: 'about luxxetv' }),
+  $('#about').replaceChildren(el('h2', { textContent: 'about pulsetv' }),
     el('div', { className: 'muted', textContent: `Server: ${sys.serverName}` }),
     el('div', { className: 'muted', textContent: `Version: ${sys.version}` }),
     el('div', { className: 'muted', textContent: `Commit: ${sys.commit}` }),
@@ -902,7 +911,7 @@ async function loadRemote(keepForm) {
   $('#rmStatus').replaceChildren(
     line('Tunnel', `${TUNNEL_STATE[t.state] || t.state}${t.detail ? ' · ' + t.detail : ''}${t.error ? ' · ' + t.error : ''}`, t.state === 'error'),
     t.url ? line('Server address', t.url) : null,
-    line('LuxxeTV cloud', c.state === 'online' ? `linked · ${c.projectId}` : c.state === 'off' ? (c.error || 'not set up') : `${c.state}${c.error ? ' · ' + c.error : ''}`, c.state === 'error'),
+    line('PulseTV cloud', c.state === 'online' ? `linked · ${c.projectId}` : c.state === 'off' ? (c.error || 'not set up') : `${c.state}${c.error ? ' · ' + c.error : ''}`, c.state === 'error'),
     c.website ? el('div', { className: 'st' }, el('span', { className: 'muted', textContent: 'Web app' }), el('a', { href: c.website, target: '_blank', rel: 'noopener', textContent: c.website })) : null);
   const p = c.pairing;
   $('#rmCode').hidden = !p;
@@ -912,8 +921,8 @@ async function loadRemote(keepForm) {
       el('button', { type: 'button', textContent: 'cancel code', onclick: async () => { await api('/api/remote/pairing', { method: 'DELETE' }).catch(() => {}); loadRemote(true); } }));
   }
   // Pairing needs the cloud link: say why the button is off, in words, right under it.
-  const why = c.state === 'online' ? '' : c.state === 'off' ? (c.error || 'Enter the LuxxeTV web app address under connection below.')
-    : c.state === 'error' ? c.error : 'Connecting to LuxxeTV cloud…';
+  const why = c.state === 'online' ? '' : c.state === 'off' ? (c.error || 'Enter the PulseTV web app address under connection below.')
+    : c.state === 'error' ? c.error : 'Connecting to PulseTV cloud…';
   $('#rmPair').disabled = c.state !== 'online';
   $('#rmPair').title = why;
   $('#rmPairNote').hidden = !why;
@@ -1010,6 +1019,7 @@ async function saveSettings(quiet) {
     tvDir: $('#sTvDir').value.trim(), tvSeasonFolders: $('#sTvSeasonF').checked, tvNaming: $('#sTvNaming').value,
     tvMonitor: $('#sTvMonitor').value || 'all', tvNewSeasons: $('#sTvNewSeasons').value || 'all', tvSpecials: $('#sTvSpecials').checked,
     tvUnmonitorDeleted: $('#sTvUnmonDel').checked, tvCheckHours: +$('#sTvHrs').value || 3,
+    vodRegion: $('#sVodRegion').value, vodMainstream: $('#sVodMain').value,
     tmdbRegion: ($('#sRegion').value.trim() || 'US').toUpperCase(), movieDir: $('#sMovieDir').value.trim(), movieCheckHours: +$('#sMovieHrs').value || 3,
     recordDir: $('#sDir').value.trim(), recordQuality: $('#sRecQ').value, liveQuality: $('#sLiveQ').value,
     padBeforeMin: +$('#sPadB').value || 0, padAfterMin: +$('#sPadA').value || 0,
@@ -1019,7 +1029,45 @@ async function saveSettings(quiet) {
   const r = await api('/api/settings', { method: 'PUT', body });
   if (!quiet) $('#setMsg').textContent = r.restartNeeded ? 'Saved. Restart the app for port/network changes.' : 'Saved.';
 }
-$('#setForm').onsubmit = async (e) => { e.preventDefault(); try { await saveSettings(); loadSettings(); } catch (err) { $('#setMsg').textContent = err.message; } };
+$('#setForm').onsubmit = async (e) => { e.preventDefault(); try { await saveSettings(); resetVodViews(); loadSettings(); } catch (err) { $('#setMsg').textContent = err.message; } };
+
+/* ---------- parental controls (settings panel; the PIN dialog and lock button are in browse.js) ---------- */
+async function loadParental() {
+  let p;
+  try { p = await api('/api/parental'); } catch { return; }
+  paintParental(p);
+  const lv = p.levels.find((l) => l.id === p.level) || p.levels[1];
+  $('#pcStatus').textContent = !p.enabled ? 'Off. Turn it on to limit movies and tv shows by rating on every device; the PIN unlocks a device for a while.'
+    : `On: ${lv.label.toLowerCase()} (${lv.ratings})${p.blockUnrated ? ', unrated titles hidden' : ''}. This device is ${p.locked ? 'locked' : 'unlocked'}.`
+      + (p.ratingsKnown ? '' : ' Add a TMDB key below: without it no title has a known rating, so everything rated is hidden.');
+  const adminUser = Remote.role === 'admin';
+  $('#pcForm').hidden = !adminUser;
+  if (!adminUser) return;
+  $('#pcLevel').replaceChildren(...p.levels.map((l) => el('option', { value: l.id, textContent: `${l.label} · ${l.ratings}` })));
+  $('#pcOn').checked = p.enabled; $('#pcLevel').value = p.level; $('#pcUnrated').checked = p.blockUnrated; $('#pcHours').value = p.relockHours;
+  $('#pcNew').value = ''; $('#pcCur').value = '';
+  $('#pcCurL').hidden = !p.pinSet; $('#pcReset').hidden = !p.pinSet; $('#pcLockAll').hidden = !p.enabled;
+  $('#pcNew').placeholder = p.pinSet ? 'leave blank to keep' : 'choose a PIN';
+}
+async function savePc(body, done) {
+  $('#pcMsg').textContent = '';
+  try {
+    const p = await api('/api/parental', { method: 'PUT', body: { pin: $('#pcCur').value, ...body } });
+    $('#pcMsg').textContent = done || 'Saved.';
+    if (p.locked) Parental.forget();
+    resetVodViews(); loadParental();
+  } catch (e) { $('#pcMsg').textContent = '✘ ' + e.message; }
+}
+$('#pcForm').onsubmit = (e) => {
+  e.preventDefault();
+  savePc({ enabled: $('#pcOn').checked, level: $('#pcLevel').value, blockUnrated: $('#pcUnrated').checked, relockHours: +$('#pcHours').value || 4, newPin: $('#pcNew').value.trim() });
+};
+$('#pcLockAll').onclick = () => savePc({ lockAll: true }, 'Every device is locked again; each needs the PIN to unlock.');
+$('#pcReset').onclick = async () => {
+  if (!confirm('Forgot the PIN? This turns parental controls off and clears the PIN. It only works on the server PC itself.')) return;
+  try { await api('/api/parental/reset', { method: 'POST' }); Parental.forget(); $('#pcMsg').textContent = 'PIN cleared and parental controls turned off. Choose a new PIN to turn them back on.'; resetVodViews(); loadParental(); }
+  catch (e) { $('#pcMsg').textContent = '✘ ' + e.message; }
+};
 
 /* ============================================================
    INSTALL AS AN APP (PWA)
@@ -1030,7 +1078,7 @@ function paintInstall() {
   $('#install').hidden = !!window.desktop || installed;   // nothing to offer inside the desktop app or the installed one
   $('#installBtn').hidden = !installPrompt;
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  $('#installHelp').textContent = installPrompt ? 'Put LuxxeTV on this device with its own icon and full screen.'
+  $('#installHelp').textContent = installPrompt ? 'Put PulseTV on this device with its own icon and full screen.'
     : ios ? 'In Safari, tap Share, then “Add to Home Screen”.'
       : window.isSecureContext ? 'Open your browser’s menu and choose “Install app” or “Add to Home screen”.'
         : 'A full install needs an https:// address (see the README). Over plain http, your browser’s “Add to Home screen” makes a shortcut.';

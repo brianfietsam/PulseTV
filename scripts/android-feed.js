@@ -1,7 +1,7 @@
 'use strict';
 // Packs a built Android TV APK with its update feed, for scripts/build-web.js to publish:
 //   node scripts/android-feed.js <app.apk> [outDir=dist-android]
-// writes  <outDir>/LuxxeTV-TV-<versionName>.apk
+// writes  <outDir>/PulseTV-AndroidTV-<versionName>.apk
 //         <outDir>/latest.json   { versionName, versionCode, file, sha256, bytes, commit, builtAt }
 // The installed app reads <site>/downloads/android/latest.json, downloads the APK, checks the
 // SHA-256 and that it is signed with the same key, then installs it (android/.../AppUpdater.kt).
@@ -31,7 +31,7 @@ function pack(apk, outDir) {
   let commit = process.env.GITHUB_SHA || '';
   if (!commit) { try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { commit = 'unknown'; } }
   fs.mkdirSync(outDir, { recursive: true });
-  const file = `LuxxeTV-TV-${versionName}.apk`;
+  const file = `PulseTV-AndroidTV-${versionName}.apk`;
   fs.copyFileSync(apk, path.join(outDir, file));
   const feed = {
     versionName, versionCode, file,

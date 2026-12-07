@@ -1,5 +1,5 @@
 'use strict';
-/* LuxxeTV movies view: the provider library (vod.js) beside release-date lists and the auto-download watchlist.
+/* PulseTV movies view: the provider library (vod.js) beside release-date lists and the auto-download watchlist.
    Loaded after app.js and vod.js and shares their helpers ($, el, api, view, setView, openStage, openLib...). */
 
 let mvList = 'upcoming', mvSearch = '', mvPoll = null;
@@ -189,16 +189,18 @@ $('#wCheck').onclick = async () => {
 };
 
 /* ---------- sections of the movies view ---------- */
-let mvTab = prefs.get('movies.tab', 'library');
-const releasesShown = () => view === 'movies' && mvTab !== 'library';
+// home: the Netflix-style rows (browse.js) · library: everything on the provider · the rest: TMDB release lists
+let mvTab = prefs.get('movies.tab2', 'home');
+const releasesShown = () => view === 'movies' && mvTab !== 'library' && mvTab !== 'home';
 function openMovies() {
-  if (!document.querySelector(`#mvLists button[data-list="${mvTab}"]`)) mvTab = 'library';
-  const lib = mvTab === 'library';
-  $('#mvLibrary').hidden = !lib; $('#mvReleases').hidden = lib;
-  document.querySelectorAll('#mvLists button').forEach((b) => b.classList.toggle('on', b.dataset.list === mvTab && (lib || !mvSearch)));
+  if (!document.querySelector(`#mvLists button[data-list="${mvTab}"]`)) mvTab = 'home';
+  const lib = mvTab === 'library', home = mvTab === 'home';
+  $('#mvHome').hidden = !home; $('#mvLibrary').hidden = !lib; $('#mvReleases').hidden = lib || home;
+  document.querySelectorAll('#mvLists button').forEach((b) => b.classList.toggle('on', b.dataset.list === mvTab && (lib || home || !mvSearch)));
   $('#mvLists button.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   clearTimeout(mvPoll);
   countWatch();
+  if (home) return loadHome('movies');
   if (lib) return openLib('movies');
   mvList = mvTab;
   loadMovies();
@@ -206,7 +208,7 @@ function openMovies() {
 $('#mvLists').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
   mvTab = b.dataset.list; mvSearch = ''; $('#mvq').value = '';
-  prefs.set('movies.tab', mvTab);
+  prefs.set('movies.tab2', mvTab);
   $('#movies').replaceChildren(); $('#mvMsg').textContent = '';
   openMovies();
 };

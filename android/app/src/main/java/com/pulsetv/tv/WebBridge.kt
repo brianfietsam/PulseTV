@@ -1,11 +1,11 @@
-package com.luxxetv.tv
+package com.pulsetv.tv
 
 import android.os.Build
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 
 /**
- * window.LuxxeTVNative in the web app (public/tv.js). Deliberately small: it only reveals the TV's
+ * window.PulseTVNative in the web app (public/tv.js). Deliberately small: it only reveals the TV's
  * name and the app version, and lets the page say whether video is playing.
  */
 class WebBridge(private val activity: MainActivity) {

@@ -4,21 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>LuxxeTV</title>
+<title>PulseTV</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#171c24">
-<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="apple-mobile-web-app-title" content="LuxxeTV">
+<meta name="apple-mobile-web-app-title" content="PulseTV">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header id="top">
-  <h1 class="brand">Luxxe<span>TV</span></h1>
+  <h1 class="brand"><svg class="mark" viewBox="0 0 107 63" aria-hidden="true"><rect x="2.5" y="2.5" width="102" height="58" rx="3" fill="none" stroke="currentColor" stroke-width="5"/><rect x="10" y="10" width="47.71" height="12" class="now"/><rect x="61.21" y="10" width="35.79" height="12" class="later"/><rect x="10" y="25.5" width="59.64" height="12" class="now"/><rect x="73.14" y="25.5" width="23.86" height="12" class="later"/><rect x="10" y="41" width="22.86" height="12" class="now"/><rect x="36.36" y="41" width="34.29" height="12" class="later"/><rect x="74.14" y="41" width="22.86" height="12" class="later"/></svg><span class="word">Pulse<span>TV</span></span></h1>
   <nav id="pivot" aria-label="Sections">
     <button data-view="guide" class="on">guide</button>
     <button data-view="movies">movies</button>
@@ -28,6 +31,7 @@
     <button data-view="schedule">schedule</button>
     <button data-view="settings">settings</button>
   </nav>
+  <button type="button" id="plock" hidden aria-haspopup="dialog"></button>
   <div id="recbadge" hidden><i class="dot"></i><span id="recText"></span></div>
 </header>
 
@@ -62,13 +66,15 @@
   <section id="view-movies" class="view page lib" hidden>
     <h1 class="display">movies</h1>
     <div class="chips" id="mvLists" role="group" aria-label="Movie lists">
-      <button type="button" data-list="library" class="on">On your provider</button>
+      <button type="button" data-list="home" class="on">Home</button>
+      <button type="button" data-list="library">Browse all</button>
       <button type="button" data-list="upcoming">Coming to theaters</button>
       <button type="button" data-list="theaters">In theaters</button>
       <button type="button" data-list="streaming">Streaming soon</button>
       <button type="button" data-list="watchlist">My watchlist <span id="wCount"></span></button>
     </div>
-    <div id="mvLibrary">
+    <div id="mvHome" class="home" hidden></div>
+    <div id="mvLibrary" hidden>
     <div class="libtools">
       <input id="moviesQ" type="search" placeholder="search movies" aria-label="Search movies">
       <select id="moviesCat" aria-label="Category"></select>
@@ -97,11 +103,13 @@
   <section id="view-shows" class="view page lib" hidden>
     <h1 class="display">tv shows</h1>
     <div class="chips" id="tvLists" role="group" aria-label="TV show lists">
-      <button type="button" data-list="library" class="on">On your provider</button>
+      <button type="button" data-list="home" class="on">Home</button>
+      <button type="button" data-list="library">Browse all</button>
       <button type="button" data-list="discover">Discover</button>
       <button type="button" data-list="mine">My shows <span id="tvCount"></span></button>
     </div>
-    <div id="tvLibrary">
+    <div id="tvHome" class="home" hidden></div>
+    <div id="tvLibrary" hidden>
     <div class="libtools">
       <input id="showsQ" type="search" placeholder="search tv shows" aria-label="Search tv shows">
       <select id="showsCat" aria-label="Category"></select>
@@ -249,6 +257,21 @@
       <label>TMDB API key, optional (release dates, watchlist and box-office sorting) <input id="sTmdb" type="password" autocomplete="new-password" placeholder="(not set)"></label>
       <label class="chk"><input id="sClearTmdb" type="checkbox"><span>Remove TMDB key</span></label>
       <p class="muted">Release dates and box office come from TMDB. Free key: themoviedb.org, Settings, API.</p>
+      <label>Show movies and tv shows from
+        <select id="sVodRegion">
+          <option value="us">The United States only</option>
+          <option value="english">US, UK, Canada, Australia, Ireland, New Zealand</option>
+          <option value="all">Everywhere</option>
+        </select>
+      </label>
+      <label>Mainstream filter
+        <select id="sVodMain">
+          <option value="mainstream">Well-known titles only</option>
+          <option value="hits">Only the biggest hits</option>
+          <option value="all">Everything your provider has</option>
+        </select>
+      </label>
+      <p class="muted">Where a title comes from is read from your provider’s category and title names (“FR - …”, “HINDI MOVIES”) and from TMDB once known. The mainstream filter uses TMDB vote counts and needs a TMDB key. To hide whole categories by hand, use “categories” on the Browse all tab.</p>
       <label>Release-date country (2-letter code) <input id="sRegion" maxlength="2" placeholder="US"></label>
       <label>Watchlist download folder (blank = Download folder\Movies)
         <span class="row"><input id="sMovieDir"><button type="button" id="browseMovies" hidden>browse…</button></span>
@@ -295,10 +318,29 @@
       <button class="solid">save settings</button>
       <p id="setMsg" class="muted"></p>
     </form>
+    <div id="parentalPanel" class="panel">
+      <h2>parental controls</h2>
+      <p id="pcStatus" class="muted"></p>
+      <form id="pcForm" hidden>
+        <label class="chk"><input id="pcOn" type="checkbox"><span>Turn on parental controls on every device</span></label>
+        <label>Maturity level <select id="pcLevel"></select></label>
+        <label class="chk"><input id="pcUnrated" type="checkbox"><span>Also hide titles with no US rating (recommended)</span></label>
+        <label>After the PIN is entered, stay unlocked for (hours) <input id="pcHours" type="number" min="0.25" max="24" step="0.25"></label>
+        <label>New PIN, 4 to 8 digits <input id="pcNew" type="password" inputmode="numeric" pattern="\d{4,8}" maxlength="8" autocomplete="new-password" placeholder="leave blank to keep"></label>
+        <label id="pcCurL">Current PIN <input id="pcCur" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>
+        <p class="muted">Ratings come from TMDB (MPAA for movies, TV Parental Guidelines for shows), so parental controls need a TMDB key. Adult categories and channels are hidden on every locked device, including in the guide. Downloads and monitoring need the PIN.</p>
+        <div class="row wrap">
+          <button class="solid">save parental controls</button>
+          <button type="button" id="pcLockAll">lock every device now</button>
+          <button type="button" id="pcReset">forgot PIN</button>
+        </div>
+        <p id="pcMsg" class="muted"></p>
+      </form>
+    </div>
     <div id="install" class="panel" hidden>
       <h2>install app</h2>
       <p id="installHelp" class="muted"></p>
-      <button type="button" id="installBtn" class="solid" hidden>install LuxxeTV</button>
+      <button type="button" id="installBtn" class="solid" hidden>install PulseTV</button>
     </div>
     <div id="account" class="panel" hidden>
       <h2>your account</h2>
@@ -311,7 +353,7 @@
     </div>
     <div id="remotePanel" class="panel" hidden>
       <h2>remote access</h2>
-      <p class="muted">Open LuxxeTV from anywhere at the web app address below. This server keeps a secure tunnel open and shows up in the web app once you pair your account with a code.</p>
+      <p class="muted">Open PulseTV from anywhere at the web app address below. This server keeps a secure tunnel open and shows up in the web app once you pair your account with a code.</p>
       <div id="rmStatus" class="status"></div>
       <h2>pair a device or account</h2>
       <p class="muted">Make a code, then in the web app sign in and enter it. Codes work once and expire after 15 minutes.</p>
@@ -342,7 +384,7 @@
           <select id="rmTs"><option value="funnel">Funnel: reachable from the internet (works in the web app on any device)</option><option value="serve">Serve: only devices signed in to your tailnet</option></select>
         </label>
         <label>Server name (shown in the web app) <input id="rmName" maxlength="80"></label>
-        <label>LuxxeTV web app address <input id="rmSite" inputmode="url" placeholder="https://your-project.web.app"></label>
+        <label>PulseTV web app address <input id="rmSite" inputmode="url" placeholder="https://your-project.web.app"></label>
         <div class="row wrap"><button class="solid">save connection</button><button type="button" id="rmRestart">restart tunnel</button></div>
         <p id="rmMsg" class="muted"></p>
       </form>
@@ -392,6 +434,17 @@
 </div>
 <div id="toast" hidden role="status"></div>
 
+<!-- ============ PARENTAL CONTROLS PIN ============ -->
+<div id="pinDlg" hidden role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+  <form id="pinForm" class="pk-in">
+    <div class="sh-top"><h2 id="pinTitle">enter PIN</h2><button type="button" id="pinClose" aria-label="Close">✕</button></div>
+    <p id="pinHelp" class="muted"></p>
+    <input id="pinIn" type="password" inputmode="numeric" pattern="\d*" maxlength="8" autocomplete="off" aria-label="PIN">
+    <button class="solid">unlock</button>
+    <p id="pinErr" class="err"></p>
+  </form>
+</div>
+
 <!-- ============ FOLDER PICKER (browses folders on the server) ============ -->
 <div id="picker" hidden role="dialog" aria-modal="true" aria-labelledby="pkTitle">
   <div class="pk-in">
@@ -406,15 +459,15 @@
 <!-- ============ CLOUD SIGN-IN (web app on Firebase Hosting) ============ -->
 <div id="cloud" hidden>
   <div class="cl-in">
-    <h1 class="brand">Luxxe<span>TV</span></h1>
+    <h1 class="brand"><svg class="mark" viewBox="0 0 107 63" aria-hidden="true"><rect x="2.5" y="2.5" width="102" height="58" rx="3" fill="none" stroke="currentColor" stroke-width="5"/><rect x="10" y="10" width="47.71" height="12" class="now"/><rect x="61.21" y="10" width="35.79" height="12" class="later"/><rect x="10" y="25.5" width="59.64" height="12" class="now"/><rect x="73.14" y="25.5" width="23.86" height="12" class="later"/><rect x="10" y="41" width="22.86" height="12" class="now"/><rect x="36.36" y="41" width="34.29" height="12" class="later"/><rect x="74.14" y="41" width="22.86" height="12" class="later"/></svg><span class="word">Pulse<span>TV</span></span></h1>
     <section id="clLoading"><p class="muted">Loading…</p></section>
     <section id="clSignin" hidden>
       <h2 class="display">sign in</h2>
-      <p class="muted">Sign in to reach your LuxxeTV server from anywhere.</p>
+      <p class="muted">Sign in to reach your PulseTV server from anywhere.</p>
       <button type="button" id="clGoogle" class="solid">continue with Google</button>
       <div id="clTv" hidden>
         <button type="button" id="clDevice" class="solid">use a pairing code</button>
-        <p class="muted">No account needed on this TV: make a pairing code on the PC (settings → remote access → <i>Generate Pairing Code</i>) and enter it next. Or sign in with your LuxxeTV email below.</p>
+        <p class="muted">No account needed on this TV: make a pairing code on the PC (settings → remote access → <i>Generate Pairing Code</i>) and enter it next. Or sign in with your PulseTV email below.</p>
       </div>
       <form id="clEmailForm">
         <input id="clEmail" type="email" placeholder="email" autocomplete="email" aria-label="Email">
@@ -431,8 +484,8 @@
     <section id="clPair" hidden>
       <h2 class="display">pair</h2>
       <ol class="steps">
-        <li>Install LuxxeTV Server on the PC that records: <span id="clDownload"></span></li>
-        <li>On that PC open LuxxeTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>Generate Pairing Code</i>.</li>
+        <li>Install PulseTV Server on the PC that records: <span id="clDownload"></span></li>
+        <li>On that PC open PulseTV (tray icon → <i>open on this PC</i>) → settings → remote access → <i>Generate Pairing Code</i>.</li>
         <li>Enter the code here.</li>
       </ol>
       <form id="clPairForm">
@@ -463,5 +516,6 @@
 <script src="vod.js"></script>
 <script src="releases.js"></script>
 <script src="shows.js"></script>
+<script src="browse.js"></script>
 </body>
 </html>

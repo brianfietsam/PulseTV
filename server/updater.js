@@ -1,7 +1,7 @@
 'use strict';
 // Auto-update from the server installer hosted on the website:
 //   <website>/downloads/server/latest.yml   (written by electron-builder next to the installer)
-//   <website>/downloads/server/LuxxeTV-Server-Setup-<version>.exe
+//   <website>/downloads/server/PulseTV-Server-Setup-<version>.exe
 //
 // In the Windows app (Electron) the shell downloads and runs the installer through electron-updater;
 // this module decides *when*: never while a recording runs, a scheduled recording is about to start,

@@ -35,7 +35,7 @@ function parseEdl(text) {
 // Detect commercials with comskip and cut them out of `file` (stream copy, in place).
 // Returns { removed: seconds } or { skipped: reason }. The original is left untouched on any failure.
 async function stripCommercials({ file, comskipPath, ffmpegPath }) {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'luxxetv-cs-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pulsetv-cs-'));
   try {
     const ini = path.join(work, 'comskip.ini');
     fs.writeFileSync(ini, 'output_edl=1\noutput_default=0\noutput_txt=0\n');
