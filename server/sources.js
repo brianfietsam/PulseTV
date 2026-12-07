@@ -99,7 +99,8 @@ class Sources {
 
   invalidate() { this.mem = null; try { fs.unlinkSync(this.cacheFile); } catch { /* ignore */ } }
 
-  async query({ cat, q, offset = 0, limit = 200 }) {
+  // block: optional test on a category name; matching channels are left out (parental controls).
+  async query({ cat, q, offset = 0, limit = 200, block = null }) {
     const d = await this.ensure();
     const needle = (q || '').toLowerCase().trim();
     const hidden = new Set(this.cfg.get().hiddenCategories || []);
@@ -109,6 +110,7 @@ class Sources {
     for (let i = 0; i < d.channels.length; i++) {
       const ch = d.channels[i];
       if (favs) { if (!favs.has(ch.id)) continue; } else if (cat ? ch.cat !== cat : hidden.has(ch.cat)) continue;
+      if (block && block(ch.cat)) continue;
       if (needle && !d.lower[i].includes(needle)) continue;
       if (total >= offset && out.length < limit) out.push({ id: ch.id, name: ch.name, cat: ch.cat, logo: ch.logo });
       total++;
