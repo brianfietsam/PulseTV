@@ -1,6 +1,9 @@
 'use strict';
 // Remote access end to end: server ⇄ (mock) Firebase directory ⇄ the web app's own cloud-core.js.
 // Requests from "the internet" carry X-Forwarded-For, exactly like requests through a tunnel.
+// The website this build belongs to (build-info.json in a release), e.g. a custom domain.
+const BUILD_SITE = 'https://primetv.example';
+process.env.PULSETV_WEBSITE = BUILD_SITE;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -153,6 +156,8 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   ok(!evil.headers.get('access-control-allow-origin'), 'CORS not granted to other sites');
   const site = await fetch(pub + '/api/auth', { headers: { ...NET, Origin: fb.base } });
   ok(site.headers.get('access-control-allow-origin') === fb.base, 'CORS allowed for the configured website');
+  const baked = await fetch(pub + '/api/auth', { headers: { ...NET, Origin: BUILD_SITE } });
+  ok(baked.headers.get('access-control-allow-origin') === BUILD_SITE, "CORS allowed for the build's own website (a custom domain) when settings name another");
 
   // ---- remote access settings through the API ----
   const rs = await (await remote('/api/remote', A)).json();
