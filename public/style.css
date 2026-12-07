@@ -514,3 +514,15 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .card .ct .tag.new{background:#1d4ed8;color:#fff}
 .card .ct .ep{color:var(--ink)}
 .card .po .rank{position:absolute;left:6px;top:6px;z-index:1;background:#000b;color:#fff;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px}
+
+/* ---------- TV mode (Android TV app, or ?tv=1): D-pad focus you can see from the sofa ---------- */
+html.tv body{padding:clamp(8px,2.2vh,24px) clamp(12px,2.6vw,48px)}   /* title-safe margin for TVs that overscan */
+html.tv :focus{outline:3px solid var(--sel);outline-offset:2px}
+html.tv :focus:not(:focus-visible){outline:3px solid var(--sel)}
+html.tv button:focus,html.tv .chan:focus,html.tv .card:focus,html.tv a:focus{box-shadow:0 0 0 6px color-mix(in srgb,var(--sel) 35%,transparent);position:relative;z-index:2}
+html.tv .prog:focus,html.tv .cat:focus,html.tv .chan:focus{outline-offset:-3px}
+html.tv .card:focus{transform:scale(1.04);transition:transform .12s var(--ease)}
+html.tv #pivot button:focus{color:var(--ink);outline-offset:4px;box-shadow:none}
+html.tv video:focus{outline:3px solid var(--sel);outline-offset:-3px}
+html.tv #stage .stage-actions button{min-height:48px}
+@media (prefers-reduced-motion:reduce){html.tv .card:focus{transform:none}}

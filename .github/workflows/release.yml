@@ -3,14 +3,19 @@ name: Release LuxxeTV
 # Manual release to the single LuxxeTV Firebase project. Nothing deploys on push.
 #   1. runs the full CI suite on the chosen ref
 #   2. builds the Windows server installer pointing at the LuxxeTV website
-#   3. builds the web app with that installer + update feed (/downloads/server/latest.yml)
-#   4. deploys Hosting + Firestore rules, then smoke-tests the live site
-# Installed servers then update themselves from the new latest.yml when idle.
+#   3. builds the Android TV app, signed with the release key (when the signing secrets are set)
+#   4. builds the web app with the installer + its update feed (/downloads/server/latest.yml)
+#      and the TV app + its update feed (/downloads/android/latest.json, <site>/tv)
+#   5. deploys Hosting + Firestore rules, then smoke-tests the live site
+# Installed servers then update themselves from the new latest.yml when idle. TV apps load the web
+# app live (and reload it when idle), and install a newer APK when its versionCode goes up.
 #
 # Repository settings (Settings → Secrets and variables → Actions):
 #   variable FIREBASE_PROJECT           e.g. luxxetv
 #   secret   FIREBASE_SERVICE_ACCOUNT   service-account JSON key for that project
 #   optional variable LUXXETV_WEBSITE   custom domain (default https://<project>.web.app)
+#   secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#     sign the Android TV app (docs/ANDROID_TV.md). Without them the release publishes no TV app.
 # See docs/DEPLOY.md. Add required reviewers to the "production" environment for an approval step.
 
 on:
@@ -37,6 +42,7 @@ jobs:
       website: ${{ steps.c.outputs.website }}
       version: ${{ steps.c.outputs.version }}
       sha: ${{ steps.c.outputs.sha }}
+      android: ${{ steps.c.outputs.android }}
     steps:
       - uses: actions/checkout@v4
       - id: c
@@ -45,6 +51,7 @@ jobs:
           PROJECT: ${{ vars.FIREBASE_PROJECT }}
           WEB: ${{ vars.LUXXETV_WEBSITE }}
           HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+          HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         run: |
           [ "$CONFIRM" = "RELEASE" ] || { echo "::error::Type RELEASE to confirm."; exit 1; }
           [ "$GITHUB_REF" = "refs/heads/main" ] || echo "::warning::Releasing $GITHUB_REF, not main."
@@ -54,6 +61,8 @@ jobs:
           echo "website=${WEB:-https://$PROJECT.web.app}" >> "$GITHUB_OUTPUT"
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
           echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"   # the same commit the ci job tests
+          if [ "$HAS_ANDROID_KEY" = "true" ]; then echo "android=true" >> "$GITHUB_OUTPUT"
+          else echo "android=false" >> "$GITHUB_OUTPUT"; echo "::warning::No Android signing secrets (ANDROID_KEYSTORE_BASE64, ...): this release publishes no Android TV app. See docs/ANDROID_TV.md."; fi
 
   ci:
     needs: config
@@ -90,9 +99,54 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  tv-app:
+    name: Android TV app (signed)
+    needs: [config, ci]
+    if: needs.config.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.config.outputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and sign the APK
+        env:
+          LUXXETV_WEBSITE: ${{ needs.config.outputs.website }}
+          GITHUB_SHA: ${{ needs.config.outputs.sha }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          LUXXETV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LUXXETV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          LUXXETV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export LUXXETV_KEYSTORE="$RUNNER_TEMP/luxxetv-release.jks"
+          trap 'rm -f "$LUXXETV_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$LUXXETV_KEYSTORE"
+          (cd android && ./gradlew --no-daemon --stacktrace testReleaseUnitTest lintRelease assembleRelease)
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$apk" || { echo "::error::No signed APK (check the Android signing secrets)"; exit 1; }
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256)'
+      - name: Package with its update feed
+        env:
+          GITHUB_SHA: ${{ needs.config.outputs.sha }}
+        run: node scripts/android-feed.js android/app/build/outputs/apk/release/app-release.apk dist-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-app
+          path: dist-android/
+          if-no-files-found: error
+          retention-days: 90
+
   deploy:
     name: Deploy to Firebase
-    needs: [config, installer]
+    needs: [config, installer, tv-app]
+    # tv-app is skipped when there are no Android signing secrets; the site then has no TV app.
+    if: ${{ !cancelled() && needs.installer.result == 'success' && (needs.tv-app.result == 'success' || needs.tv-app.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -110,11 +164,16 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - uses: actions/download-artifact@v4
         with: { name: installer, path: installer }
-      - name: Build web app with installer + update feed
+      - uses: actions/download-artifact@v4
+        if: needs.config.outputs.android == 'true'
+        with: { name: tv-app, path: tv-app }
+      - name: Build web app with installer, TV app + update feeds
         env:
           LUXXETV_ENV: Production
           LUXXETV_INSTALLER_DIR: installer
           LUXXETV_REQUIRE_INSTALLER: '1'
+          LUXXETV_ANDROID_DIR: tv-app
+          LUXXETV_REQUIRE_ANDROID: ${{ needs.config.outputs.android == 'true' && '1' || '' }}
           GITHUB_SHA: ${{ needs.config.outputs.sha }}
         run: node scripts/build-web.js
       - uses: google-github-actions/auth@v2
@@ -143,6 +202,12 @@ jobs:
             echo "## LuxxeTV $VERSION released"
             echo "- Web app: $SITE"
             echo "- Server installer: $SITE/downloads/server/LuxxeTV-Server-Setup-$VERSION.exe"
+            if [ -f dist-web/downloads/android/latest.json ]; then
+              echo "- Android TV app $(node -p "require('./dist-web/downloads/android/latest.json').versionName"): $SITE/tv (installed TV apps update themselves)"
+            else
+              echo "- Android TV app: not published (no Android signing secrets, see docs/ANDROID_TV.md)"
+            fi
+            echo "- TV apps reload this web app on their own once nothing is playing."
             echo "- Commit: ${SHA::7}"
             echo "- Installed servers update themselves from $SITE/downloads/server/latest.yml when idle."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_title">Can\'t reach LuxxeTV</string>
+    <string name="offline_body">Check that this TV is connected to the internet, then try again.</string>
+    <string name="retry">Try again</string>
+    <string name="press_back_again">Press back again to leave LuxxeTV</string>
+    <string name="leaving_site">That page opens outside LuxxeTV</string>
+    <string name="update_title">Update LuxxeTV</string>
+    <string name="update_body">LuxxeTV %1$s is ready to install (you have %2$s). It takes a few seconds; LuxxeTV opens again afterwards.</string>
+    <string name="update_now">Install now</string>
+    <string name="update_later">Later</string>
+    <string name="update_permission_title">Allow LuxxeTV to update itself</string>
+    <string name="update_permission_body">To install updates, turn on \"Install unknown apps\" (or \"Unknown sources\") for LuxxeTV in this TV\'s settings. You only need to do this once.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_failed">LuxxeTV could not install the update: %1$s</string>
+    <string name="updating">Installing the LuxxeTV update…</string>
+</resources>

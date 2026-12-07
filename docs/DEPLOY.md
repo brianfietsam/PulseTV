@@ -5,9 +5,9 @@ LuxxeTV uses **one Firebase project**. Nothing deploys automatically: pushes onl
 | Workflow | When | What |
 |---|---|---|
 | **CI** | every pull request and every push to `main` | server tests, remote-access tests, the web app in Chromium, Firestore rules on the emulator, a Windows installer build. Deploys nothing. |
-| **Release LuxxeTV** | manually (type `RELEASE`) | runs CI again on the chosen branch → builds the Windows server installer → builds the web app with that installer and its update feed → deploys Hosting + Firestore rules → smoke-tests the live site |
+| **Release LuxxeTV** | manually (type `RELEASE`) | runs CI again on the chosen branch → builds the Windows server installer and the signed Android TV app → builds the web app with both and their update feeds → deploys Hosting + Firestore rules → smoke-tests the live site |
 
-After a release, installed servers find the new `latest.yml` on the site and update themselves when idle (within ~4 hours, or right away with *Settings → updates → check now*).
+After a release, installed servers find the new `latest.yml` on the site and update themselves when idle (within ~4 hours, or right away with *Settings → updates → check now*). Android TV apps reload the new web app by themselves once nothing is playing (within ~10 minutes, or at the next launch), and install a newer APK when `android/version.properties` went up ([ANDROID_TV.md](ANDROID_TV.md)).
 
 ## One-time setup
 
@@ -43,6 +43,7 @@ Go to *Settings → Secrets and variables → Actions*:
 | Variable | `FIREBASE_PROJECT` | e.g. `luxxetv` |
 | Secret | `FIREBASE_SERVICE_ACCOUNT` | the JSON key |
 | Variable (optional) | `LUXXETV_WEBSITE` | a custom domain, if the site is not `https://<project>.web.app` |
+| Secrets (for the Android TV app) | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (+ optional `ANDROID_KEY_PASSWORD`) | the app's signing key, see [ANDROID_TV.md](ANDROID_TV.md#one-time-setup-the-signing-key-owner). Without them a release publishes no TV app. |
 
 Optional: under *Settings → Environments → production*, add required reviewers. A release then waits for approval before it deploys.
 
@@ -51,6 +52,8 @@ Optional: under *Settings → Environments → production*, add required reviewe
    - PATCH for fixes
    - MINOR for features
    - MAJOR for breaking changes
+
+   If the Android TV app itself changed (`android/`), also bump `versionName` in `android/version.properties`; that is what makes installed TVs update.
 2. Merge to `main`. CI runs; nothing is deployed.
 3. To release, go to Actions → **Release LuxxeTV** → *Run workflow*:
    - Under *Use workflow from*, choose `main`.
@@ -67,6 +70,9 @@ dist-web/                       (scripts/build-web.js)
   downloads/server/
     LuxxeTV-Server-Setup-X.Y.Z.exe(.blockmap)
     latest.yml                  update feed read by installed servers (electron-updater)
+  downloads/android/            (scripts/android-feed.js; <site>/tv redirects here)
+    LuxxeTV-TV-X.Y.Z.apk, LuxxeTV-TV.apk
+    latest.json                 update feed read by installed TV apps
 firebase/firestore.rules        directory security rules
 ```
 

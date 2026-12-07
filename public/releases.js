@@ -62,7 +62,7 @@ function watchButton(m) {
 
 // Make any element open a movie's info panel, by tap, click or Enter.
 function opens(node, m) {
-  Object.assign(node, { tabIndex: 0, onclick: () => openRelease(m), onkeydown: (e) => { if (e.key === 'Enter' && e.target === node) openRelease(m); } });
+  Object.assign(node, { tabIndex: 0, onclick: () => openRelease(m), onkeydown: (e) => { if (e.key === 'Enter' && e.target === node) { e.preventDefault(); openRelease(m); } } });
   node.setAttribute('role', 'button');
   node.setAttribute('aria-label', 'Info about ' + m.title);
   return node;

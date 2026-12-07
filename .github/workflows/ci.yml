@@ -82,6 +82,53 @@ jobs:
       - run: npm ci
       - run: npm run test:rules
 
+  android:
+    name: Android TV app (unit tests, lint, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4   # caches Gradle and validates the wrapper jar
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Unit tests, lint, debug and release (R8) builds
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug lintRelease assembleDebug assembleRelease
+      - name: The APK is a TV app with the right version
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          badging=$("$aapt2" dump badging "$apk")
+          echo "$badging" | head -5
+          name=$(sed -n 's/^versionName=//p' android/version.properties)
+          code=$(node -p "const [a,b,c]='$name'.split('.').map(Number); a*10000+b*100+c")
+          echo "$badging" | grep -q "package: name='com.luxxetv.tv' versionCode='$code' versionName='$name'" || { echo "::error::APK is not com.luxxetv.tv $name ($code)"; exit 1; }
+          echo "$badging" | grep -q "leanback-launchable-activity: name='com.luxxetv.tv.MainActivity'" || { echo "::error::APK has no Android TV launcher entry"; exit 1; }
+          echo "$badging" | grep -q "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" || { echo "::error::APK cannot install its own updates"; exit 1; }
+          "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -q 'android:banner' || { echo "::error::APK has no TV banner"; exit 1; }
+          echo "OK: com.luxxetv.tv $name ($code), TV launcher, banner, self-update permission"
+      - name: Package and publish it the way a release does
+        run: |
+          node scripts/android-feed.js android/app/build/outputs/apk/debug/app-debug.apk dist-android
+          LUXXETV_REQUIRE_ANDROID=1 node scripts/build-web.js >/dev/null
+          test -f dist-web/downloads/android/LuxxeTV-TV.apk
+          node -e "const v=require('./dist-web/version.json'); if(!v.tvApp||!v.tvApp.versionCode) process.exit(1); console.log('version.json tvApp', v.tvApp)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-tv-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
   windows-installer:
     name: Windows server installer builds
     runs-on: windows-latest
