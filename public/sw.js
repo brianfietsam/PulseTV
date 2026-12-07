@@ -4,7 +4,7 @@
 const CACHE = 'luxxetv-offline-v1';
 const OFFLINE = '/offline.html';
 const KEEP = [OFFLINE, '/icons/icon-192.png'];
-const STREAMS = /^\/(api|live|rec|dl|vodplay|downloads|__)(\/|$)/;   // video, downloads, installers, Firebase and data go straight to the network
+const STREAMS = /^\/(api|live|rec|dl|vodplay|catchup|downloads|__)(\/|$)/;   // video, downloads, installers, Firebase and data go straight to the network
 const UNREACHABLE = (status) => status >= 502 && status <= 530;  // a tunnel answering for a PC that is off
 
 self.addEventListener('install', (e) => {

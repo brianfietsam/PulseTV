@@ -67,6 +67,11 @@ The server checks every minute that its public address still reaches it and rest
 - **Look:** Metro-style flat tiles, giant light lowercase headings, one accent color (pick it per device in Settings, plus night/day). Dim by default for a dark car cabin
 - Keyboard: `/` search, `Esc` close, Up/Down change channel in the player
 - **Show/hide categories** in Settings, under the playlist; applies to Live, Guide and every device
+- **Catch-up (rewind TV):** many Xtream providers keep the last 1–7 days of some channels (sports, the big networks). LuxxeTV reads which channels have it and for how long. On those channels:
+  - **In the guide**, go back with *‹ earlier* or the day picker (*yesterday (catch-up)*…). Ended programmes still in the archive are marked ⟲; tap one to **▶ watch (catch-up)** or **● record from the catch-up archive**. A programme on now offers **⟲ start over**.
+  - **In the player**, *⟲ catch-up* opens the channel's archive list (newest first, from the provider's own list plus the guide), each with *watch* and *record*, and an **any time range** picker for anything the guide doesn't cover (e.g. a game that ran long).
+  - Catch-up plays converted to H.264/AAC HLS, so it can be paused and sought within what has arrived. Recording from catch-up downloads faster than real time, adds the usual start/stop padding, saves to the recordings folder named after the programme and when it aired, and resumes where it stopped if the provider drops the connection. If the provider's archive ends early, what arrived is kept and the recording says how much.
+  - Needs an Xtream Codes playlist (catch-up is the provider's `tv_archive` / `timeshift`); the provider's time zone is read from your account so the right minute is replayed.
 - **Record now** (until stopped / 30m–3h) or **schedule** (once, daily, weekly, with start/stop padding)
 - Recordings go to a folder **you choose**, transcoded with ffmpeg to H.264/AAC MP4:
   | Preset | Resolution | Approx. size |
@@ -126,5 +131,5 @@ The server's version, git commit, environment (Production for released builds) a
 
 ## Notes
 - Config/schedules live in `%APPDATA%\luxxetv` (`remote.json` holds the server's cloud identity and paired accounts). Live HLS temp files are in the system temp folder and deleted 30 s after you stop watching.
-- Your provider may limit simultaneous connections: recording + watching = 2 connections.
+- Your provider may limit simultaneous connections: recording + watching = 2 connections. Watching or recording from catch-up uses one too.
 - Only record content you have the right to record.

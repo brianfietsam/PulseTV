@@ -12,6 +12,7 @@ const PRESETS = {
   high:     { crf: 22, maxHeight: 1080, maxrateK: 5000, audio: '160k' },
 };
 
+const mmss = (sec) => { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = String(sec % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const safe = (s) => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
 const stamp = (d) => {
@@ -26,9 +27,11 @@ class Recorder {
     this.recent = [];
   }
 
-  _args(url, outFile, remainingSec) {
+  // skipSec: drop that much from the start of the input (a resumed catch-up download repeats part of a minute).
+  _args(url, outFile, remainingSec, skipSec = 0) {
     const c = this.cfg.get();
     const args = [...inputArgs(url, c.userAgent), '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn'];
+    if (skipSec > 0) args.push('-ss', skipSec.toFixed(2));
     if (remainingSec) args.push('-t', String(remainingSec));
     if (c.recordQuality === 'copy') {
       args.push('-c', 'copy');
@@ -38,21 +41,30 @@ class Recorder {
         // fragmented MP4: playable while recording and survives crashes / power loss
         '-movflags', '+frag_keyframe+empty_moov+default_base_moof');
     }
-    args.push('-y', outFile);
+    args.push('-progress', 'pipe:2', '-nostats', '-y', outFile);   // machine-readable progress on stderr (any log level)
     return args;
   }
 
-  async start({ channelId, minutes = 0, title = '' }) {
+  // archive: { start, end } (ms) records that stretch of the provider's catch-up archive instead of live TV.
+  async start({ channelId, minutes = 0, title = '', archive = null }) {
     const ff = this.getFfmpeg();
     if (!ff) throw new Error('ffmpeg not found - set its path in Settings');
-    const ch = await this.sources.getChannel(channelId);
-    if (!ch) throw new Error('Unknown channel');
+    let ch;
+    if (archive) {
+      const r = await this.sources.archiveRange(channelId, archive.start, archive.end);
+      ch = r.ch; archive = { start: r.start, end: r.end };
+      minutes = 0;
+    } else {
+      ch = await this.sources.getChannel(channelId);
+      if (!ch) throw new Error('Unknown channel');
+    }
     const dir = this.cfg.get().recordDir;
     fs.mkdirSync(dir, { recursive: true });
     const rec = {
       id: crypto.randomBytes(4).toString('hex'), channelId: ch.id, name: ch.name, title,
       startedAt: Date.now(), endAt: minutes > 0 ? Date.now() + minutes * 60000 : null,
       status: 'recording', stopping: false, proc: null, files: [], part: 0, error: null,
+      archive, doneSec: 0,
     };
     this.active.set(rec.id, rec);
     this._run(rec, ff.path).catch((e) => { rec.error = e.message; });
@@ -65,7 +77,7 @@ class Recorder {
   _uniqueFile(rec) {
     const c = this.cfg.get();
     const label = rec.title ? safe(rec.title) : safe(rec.name);
-    const base = `${label} - ${stamp(new Date(rec.startedAt))}`;
+    const base = `${label} - ${stamp(new Date(rec.archive ? rec.archive.start : rec.startedAt))}`;   // catch-up: when it aired
     let f = path.join(c.recordDir, `${base}.${this._ext()}`);
     for (let i = 2; fs.existsSync(f); i++) f = path.join(c.recordDir, `${base} (${i}).${this._ext()}`);
     return f;
@@ -76,25 +88,47 @@ class Recorder {
     const dir = this.cfg.get().recordDir;
     const partsDir = path.join(dir, '.parts');
     const extras = [];
-    while (!rec.stopping && (!rec.endAt || Date.now() < rec.endAt - 3000)) {
+    const total = rec.archive ? (rec.archive.end - rec.archive.start) / 1000 : 0;
+    const more = () => (rec.archive ? rec.doneSec < total - 20 : !rec.endAt || Date.now() < rec.endAt - 3000);
+    while (!rec.stopping && more()) {
       rec.part++;
-      let url;
-      try { url = await this.sources.streamUrl(rec.channelId); } catch (e) { rec.error = e.message; break; }
+      let url, remaining, offset = 0, skip = 0;
+      try {
+        if (rec.archive) {
+          // Resume a dropped archive download where it stopped. Timeshift works in whole minutes, so ask
+          // from the minute it stopped in and skip the seconds already saved.
+          offset = Math.floor(rec.doneSec / 60) * 60;
+          skip = rec.doneSec - offset;
+          const from = rec.archive.start + offset * 1000;
+          url = this.sources.archiveUrl(await this.sources.getChannel(rec.channelId), from, rec.archive.end);
+          remaining = Math.max(1, Math.ceil(total - rec.doneSec));
+        } else {
+          url = await this.sources.streamUrl(rec.channelId);
+          remaining = rec.endAt ? Math.max(1, Math.ceil((rec.endAt - Date.now()) / 1000)) : 0;
+        }
+      } catch (e) { rec.error = e.message; break; }
       // first good part is the visible recording; reconnect parts go to a hidden folder and are merged in at the end
       let file;
       if (!rec.mainFile) file = this._uniqueFile(rec);
       else { fs.mkdirSync(partsDir, { recursive: true }); file = path.join(partsDir, `${rec.id}-${rec.part}.${this._ext()}`); }
       rec.currentFile = file;
-      const remaining = rec.endAt ? Math.max(1, Math.ceil((rec.endAt - Date.now()) / 1000)) : 0;
-      const t0 = Date.now();
-      await this._spawn(rec, ffmpegPath, this._args(url, file, remaining));
+      const t0 = Date.now(), doneBefore = rec.doneSec;
+      await this._spawn(rec, ffmpegPath, this._args(url, file, remaining, skip), (sec) => { if (rec.archive) rec.doneSec = Math.max(rec.doneSec, offset + skip + sec); });
+      if (rec.archive && rec.mainFile && rec.doneSec - doneBefore < 1) { try { fs.unlinkSync(file); } catch { /* none */ } }   // a retry that added nothing
       let size = 0; try { size = fs.statSync(file).size; } catch { /* missing */ }
       if (size < 20000) { try { fs.unlinkSync(file); } catch { /* ignore */ } }
       else if (!rec.mainFile) { rec.mainFile = file; rec.files.push(path.basename(file)); }
       else extras.push(file);
       if (rec.stopping) break;
-      fails = Date.now() - t0 < 10000 ? fails + 1 : 0;
-      if (fails >= 5) { rec.error = 'Stream kept failing - gave up'; break; }
+      // An archive stream that ends early: the provider may simply not have the rest. Stop after a few tries
+      // that add nothing rather than looping on it.
+      const stuck = rec.archive ? rec.doneSec - doneBefore < 5 : Date.now() - t0 < 10000;
+      fails = stuck ? fails + 1 : 0;
+      if (fails >= (rec.archive ? 3 : 5)) {
+        if (rec.archive && rec.mainFile) rec.lastError = `The provider's archive ended at ${mmss(rec.doneSec)} of ${mmss(total)}`;
+        else rec.error = rec.archive ? "The provider's archive did not send this programme" + await this._connectionHint() : 'Stream kept failing - gave up';
+        break;
+      }
       await sleep(3000);
     }
     rec.currentFile = null;
@@ -148,15 +182,33 @@ class Recorder {
     for (const f of [listFile, merged]) { try { fs.unlinkSync(f); } catch { /* ignore */ } }
   }
 
-  _spawn(rec, ffmpegPath, args) {
+  // " (all N connections in use...)" when the provider account is at its limit: the usual reason for an empty answer.
+  async _connectionHint() {
+    try {
+      const u = ((await this.sources.accountInfo()) || {}).user_info || {};
+      if (+u.max_connections && +u.active_cons >= +u.max_connections) return ` (your provider account is using ${u.active_cons} of ${u.max_connections} connections; stop watching on another device and try again)`;
+    } catch { /* no hint */ }
+    return '';
+  }
+
+  // Resolves with the seconds of media ffmpeg wrote (from its "time=" progress); onTime gets updates.
+  _spawn(rec, ffmpegPath, args, onTime) {
     return new Promise((resolve) => {
       const p = spawn(ffmpegPath, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
       rec.proc = p;
-      let err = '';
-      p.stderr.on('data', (d) => { err = (err + d).slice(-1500); });
+      let err = '', sec = 0, buf = '';
+      p.stderr.on('data', (d) => {
+        buf += d;
+        const lines = buf.split(/\r?\n/); buf = lines.pop();
+        for (const line of lines) {
+          const m = /^out_time_us=(\d+)$/.exec(line);
+          if (m) { sec = Math.max(sec, +m[1] / 1e6); if (onTime) onTime(sec); }
+          else if (!/^[a-z_0-9]+=\s*\S*$/.test(line)) err = (err + line + '\n').slice(-1500);   // keep real messages only
+        }
+      });
       p.stdin.on('error', () => {});
-      p.on('error', (e) => { rec.error = `ffmpeg failed to start: ${e.message}`; resolve(); });
-      p.on('close', () => { rec.lastError = err.trim().split('\n').pop(); resolve(); });
+      p.on('error', (e) => { rec.error = `ffmpeg failed to start: ${e.message}`; resolve(sec); });
+      p.on('close', () => { rec.lastError = err.trim().split('\n').pop(); resolve(sec); });
     });
   }
 
@@ -184,7 +236,8 @@ class Recorder {
       try { bytes += fs.statSync(path.join(this.cfg.get().recordDir, f)).size; } catch { /* ignore */ }
     }
     return { id: rec.id, channelId: rec.channelId, name: rec.name, title: rec.title, startedAt: rec.startedAt,
-      endAt: rec.endAt, status: rec.status, error: rec.error, bytes, files: rec.files, note: rec.lastError };
+      endAt: rec.endAt, status: rec.status, error: rec.error, bytes, files: rec.files, note: rec.lastError,
+      archive: rec.archive ? { start: rec.archive.start, end: rec.archive.end, done: Math.round(rec.doneSec) } : null };
   }
 
   status() { return { active: [...this.active.values()].map((r) => this.pub(r)), recent: this.recent }; }

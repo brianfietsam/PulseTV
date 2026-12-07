@@ -48,6 +48,7 @@ main{flex:1;min-height:0;display:flex}
 .cat.fav{font-size:1.125rem;font-weight:400}
 .cat.on{background:var(--accent);color:var(--accent-ink)}
 .cat.on .n{color:inherit;opacity:.85}
+#catToggle{display:none}
 
 /* ---------- guide pane ---------- */
 #pane{flex:1;min-width:0;display:flex;flex-direction:column;padding:0 0 0 var(--pad);overflow:hidden;position:relative}
@@ -194,11 +195,6 @@ a.btn:hover{background:var(--tile-hi)}
   :root{--ch:96px;--row:80px}
   #pivot button{font-size:1.375rem}
   #view-guide{flex-direction:column}
-  #rail{width:auto;padding:0 0 4px var(--pad)}
-  #catFind{display:none}
-  #cats{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:0 var(--pad) 0 0}
-  .cat{width:auto;white-space:nowrap}
-  .cat span:first-child{flex:none}
   .chan .nm{font-size:.8125rem;white-space:normal;line-height:1.15;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
   .chan img{display:none}
   .two{grid-template-columns:1fr}
@@ -455,6 +451,24 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
   .stage-actions{flex-wrap:nowrap;overflow-x:auto;margin-top:4px}
 }
 
+/* phone held upright: categories are a vertical list behind a "categories" button, opened over the guide */
+@media (max-width:760px) and (min-height:501px){
+  #rail{width:auto;flex:none;padding:0 10px 6px}
+  #catToggle{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 14px;background:var(--card);border:1px solid var(--line);border-radius:12px;text-align:left;cursor:pointer;font-size:1rem}
+  #catToggle .lbl{color:var(--ink2);font-size:.8125rem;flex:none}
+  #catToggle b{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #catToggle .chev{flex:none;color:var(--ink2);transition:transform .15s}
+  #catToggle[aria-expanded=true]{border-color:var(--sel)}
+  #catToggle[aria-expanded=true] .chev{transform:rotate(180deg)}
+  #catFind,#cats{display:none}
+  #paneTitle{display:none}   /* the categories button already names it */
+  #view-guide.cats-open #rail{flex:1;min-height:0}
+  #view-guide.cats-open #catFind{display:block;width:100%;margin:8px 0}
+  #view-guide.cats-open #cats{display:flex;flex-direction:column;flex:1;padding:0 0 calc(12px + env(safe-area-inset-bottom))}
+  #view-guide.cats-open #pane{display:none}
+  .cat{width:100%;min-height:52px}
+}
+
 /* ===== TV shows: monitored shows (Sonarr-style), episode status, watched marks ===== */
 .show-row img{width:46px;height:68px;object-fit:cover;border-radius:6px;flex:none;background:var(--ground)}
 .show-row .t{min-width:180px}
@@ -514,6 +528,17 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .card .ct .tag.new{background:#1d4ed8;color:#fff}
 .card .ct .ep{color:var(--ink)}
 .card .po .rank{position:absolute;left:6px;top:6px;z-index:1;background:#000b;color:#fff;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:10px}
+
+/* catch-up (provider archive) */
+.prog.past{opacity:.55}
+.prog.past.arch{opacity:.9}
+.prog.arch .ti::after{content:" ⟲";color:var(--ink2)}
+#menu .note{padding:8px 16px;font-size:.8125rem}
+.cu-day{margin-top:10px;font-weight:600;text-transform:lowercase;color:var(--ink2)}
+.ep.cu.gone .et span{opacity:.6}
+.cu-range .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.cu-range label{display:flex;align-items:center;gap:6px;font-size:.9rem}
+.cu-range input[type=number]{width:6em}
 
 /* ---------- TV mode (Android TV app, or ?tv=1): D-pad focus you can see from the sofa ---------- */
 html.tv body{padding:clamp(8px,2.2vh,24px) clamp(12px,2.6vw,48px)}   /* title-safe margin for TVs that overscan */
