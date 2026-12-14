@@ -93,7 +93,7 @@ async function loadLib(v, reset, keep) {
   L.n = (reset || keep ? 0 : L.n) + r.items.length;
   $(`#${v}More`).hidden = L.n >= r.total;
   if (!r.total) grid.replaceChildren(el('div', { className: 'empty' }, el('div', { className: 'big', textContent: r.checking ? 'checking titles…' : 'nothing found' })));
-  let note = `${r.total} ${v === 'movies' ? 'movies' : 'shows'}`;
+  let note = `${r.total} ${v === 'movies' ? (r.total === 1 ? 'movie' : 'movies') : (r.total === 1 ? 'show' : 'shows')}`;
   let poll = 0;
   if (r.checking) { note += ` · checking ${r.checking} more against TMDB (mainstream / parental filters)…`; poll = 4000; }
   const bo = r.boxoffice;

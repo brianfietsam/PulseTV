@@ -234,6 +234,25 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   ok((await page.textContent('#tvHome')).includes('Space Show'), 'tv shows home lists the provider’s popular show');
   if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'shows-home.png') });
 
+  // ---- tv shows "Browse all" on a phone: search by name, readable dropdowns, header tabs ----
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.click('#tvLists [data-list="library"]');
+  await page.fill('#showsQ', 'SPACE.show');
+  await page.waitForFunction(() => /Space Show/.test(document.querySelector('#showsGrid').textContent), null, { timeout: 30000 });
+  ok(true, 'tv shows search finds a show by name (case and punctuation ignored)');
+  const phone = await page.evaluate(() => {
+    const w = (sel) => document.querySelector(sel).getBoundingClientRect().width;
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    return { cat: w('#showsCat'), sort: w('#showsSort'), sameRow: Math.abs(r('#showsCat').top - r('#showsSort').top) < 2,
+      word: getComputedStyle(document.querySelector('#top .brand .word')).display,
+      mask: getComputedStyle(document.querySelector('#pivot')).maskImage || getComputedStyle(document.querySelector('#pivot')).webkitMaskImage };
+  });
+  ok(phone.cat >= 150 && phone.sort >= 150 && phone.sameRow, `phone: category and sort dropdowns side by side and wide enough for their labels (${Math.round(phone.cat)}px, ${Math.round(phone.sort)}px)`);
+  ok(phone.word === 'none' && /gradient/.test(phone.mask || ''), 'phone: header shows the logo mark and fades the sideways-scrolling tabs');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'shows-browse-phone.png') });
+  await page.fill('#showsQ', '');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   ok((await local('/api/parental', { enabled: true, newPin: '2468', level: 'little' })).enabled, 'parental controls turned on (little kids)');
   await page.reload();
   await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
