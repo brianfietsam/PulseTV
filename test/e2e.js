@@ -5,8 +5,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { startMock, FILE_SIZE, fileByte } = require('./mock-xtream');
-const { parseVodName, findMatch } = require('../server/vod');
-const { Curator, categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
+const { parseVodName, findMatch, Meta } = require('../server/vod');
+const { Curator, onUsTv, categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
 const { parseProbe, plan } = require('../server/shrink');
 process.env.PULSETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
 const { start } = require('../server');
@@ -247,6 +247,29 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
     ok(cur.verdict('series', show, false, au) === 'no' && cur.verdict('series', show, false, au, { search: true }) === 'ok', 'search is not limited by the mainstream filter or TMDB countries');
     ok(cur.verdict('series', show, false, undefined) === 'pending' && cur.verdict('series', show, false, undefined, { search: true }) === 'ok', 'search does not wait for TMDB facts');
     ok(cur.verdict('series', { id: '2', name: 'FR - 60 Minutes', cat: 'US NEWS' }, false, au, { search: true }) === 'no', 'search still respects foreign title tags');
+  }
+  {
+    // Mainstream = well-known by TMDB votes, or a show on US TV now or in the last two years ("60 Minutes" has few votes).
+    const mode = { v: 'mainstream' };
+    const cur = new Curator({ cfg: { get: () => ({ vodRegion: 'us', vodMainstream: mode.v }) }, meta: { enabled: () => true, get: () => undefined } });
+    const show = { id: '3', name: '60 Minutes', cat: 'TV Shows' }, ago = (y) => new Date(Date.now() - y * 365 * 86400000).toISOString().slice(0, 10);
+    const cbs = { votes: 90, cc: ['US'], lang: 'en', net: ['CBS'], live: true, air: ago(0.02) };
+    ok(cur.verdict('series', show, false, cbs) === 'ok', 'mainstream: a low-vote show airing on a US network counts');
+    ok(cur.verdict('series', show, false, { ...cbs, live: false, air: ago(1) }) === 'ok' && cur.verdict('series', show, false, { ...cbs, live: false, air: ago(5) }) === 'no', 'mainstream: aired in the last two years counts, long-ended does not');
+    ok(cur.verdict('series', show, false, { ...cbs, net: [] }) === 'no' && cur.verdict('movies', show, false, cbs) === 'no', 'mainstream: no US network, or a movie, still needs the votes');
+    mode.v = 'hits';
+    ok(cur.verdict('series', show, false, cbs) === 'no', 'biggest hits mode still goes by votes only');
+    ok(onUsTv(cbs) && !onUsTv(null) && !onUsTv({ net: ['CBS'], air: 'nonsense' }), 'onUsTv handles missing data');
+  }
+  {
+    // TMDB show facts keep the US networks and air dates; facts saved before them are fetched again.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ltv-meta-'));
+    fs.writeFileSync(path.join(dir, 'tmdb-meta.json'), JSON.stringify({ ids: { s9: { t: 1415, at: Date.now() } }, info: { 'tv:1415': { votes: 90, cc: ['US'], at: Date.now() } } }));
+    let calls = 0;
+    const meta = new Meta({ dataDir: dir, tmdb: { configured: () => true, find: async () => { calls++; return { vote_count: 90, origin_country: ['US'], original_language: 'en', networks: [{ name: 'CBS', origin_country: 'US' }, { name: 'ITV', origin_country: 'GB' }], last_air_date: '2026-12-07', in_production: true, status: 'Returning Series' }; } } });
+    ok(meta.get('series', { id: '9' }) === undefined, 'show facts without networks count as not looked up');
+    const f = await meta.lookupNow('series', { id: '9', name: '60 Minutes' });
+    ok(calls === 1 && f.net.join() === 'CBS' && f.live && f.air === '2026-12-07' && meta.get('series', { id: '9' }) === f, 'show facts refetched with US networks and air dates');
   }
 
   // ---- region filter: a foreign title in an American-looking category ----

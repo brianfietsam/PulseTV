@@ -119,6 +119,15 @@ function regionAllowed(region, mode) {
 
 const MAINSTREAM = { all: null, mainstream: { movies: 300, series: 150 }, hits: { movies: 3000, series: 1000 } };
 const minVotes = (mode, kind) => (MAINSTREAM[mode] ? MAINSTREAM[mode][kind === 'series' ? 'series' : 'movies'] : 0);
+// In "well-known titles" mode a show also counts when it is on a US network, cable or streaming channel now,
+// or was in the last two years, however few TMDB votes it has (news, talk, daytime and reality shows rarely get votes).
+const RECENT_TV = 2 * 365 * 86400000;
+function onUsTv(m, now = Date.now()) {
+  if (!m || !Array.isArray(m.net) || !m.net.length) return false;
+  if (m.live) return true;
+  const t = Date.parse(m.air || '');
+  return Number.isFinite(t) && now - t <= RECENT_TV;
+}
 
 /* ---------------- parental controls ---------------- */
 
@@ -262,7 +271,7 @@ class Curator {
       return 'ok';
     }
     if (m && !regionAllowed(metaRegion(m), region)) return 'no';
-    if (votes && (!m || (m.votes || 0) < votes)) return 'no';
+    if (votes && (!m || (m.votes || 0) < votes) && !(kind === 'series' && this.mainstream() === 'mainstream' && onUsTv(m))) return 'no';
     if (p) {
       if (m && m.adult) return 'no';
       const lv = certLevel(m && m.cert);
@@ -302,6 +311,6 @@ class Curator {
 }
 
 module.exports = {
-  Curator, categoryRegion, titleRegion, metaRegion, regionAllowed, certLevel, isAdultName, minVotes,
+  Curator, categoryRegion, titleRegion, metaRegion, regionAllowed, certLevel, isAdultName, minVotes, onUsTv,
   LEVELS, REGIONS, MAINSTREAM, DEFAULT_PARENTAL,
 };
