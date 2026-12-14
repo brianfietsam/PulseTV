@@ -246,11 +246,15 @@ class Curator {
 
   // One provider title: 'ok' | 'no' | 'pending' (TMDB facts still being looked up).
   // m: TMDB facts (object), null (TMDB does not know it) or undefined (not looked up yet).
-  verdict(kind, item, locked, m = this.meta.get(kind, item)) {
+  // search: the user typed this title's name. The mainstream filter and TMDB's countries only shape what is
+  // offered while browsing, so they never hide a title found by name (a TMDB search can also pick another
+  // country's show of the same name, e.g. the Australian "60 Minutes"). Hidden and foreign-named categories,
+  // foreign title tags and parental controls still apply.
+  verdict(kind, item, locked, m = this.meta.get(kind, item), { search = false } = {}) {
     if (!this.prefilter(item, locked)) return 'no';
-    const region = this.region();
+    const region = search ? 'all' : this.region();
     const tmdb = this.meta.enabled();
-    const votes = tmdb ? minVotes(this.mainstream(), kind) : 0;
+    const votes = tmdb && !search ? minVotes(this.mainstream(), kind) : 0;
     const p = locked ? this.parental() : null;
     if (m === undefined) {
       if (votes || (p && tmdb)) return 'pending';

@@ -328,14 +328,16 @@ class Vod {
   async query({ kind, cat, q, sort, offset = 0, limit = 60, locked = false }) {
     const d = await this.ensure(kind);
     const needle = (q || '').toLowerCase().trim();
+    const loose = needle && norm(needle);   // "greys anatomy" finds "Grey's Anatomy", "60 minutes" finds "60.Minutes"
+    if (loose && !d.normed) d.normed = d.items.map((i) => norm(i.name.replace(/[._]/g, ' ')));
     const hidden = this.hidden(kind);   // an explicitly picked category is shown even if hidden
     const C = this.curator, isMovies = kind === 'movies';
     const list = [], waiting = [];
     for (let i = 0; i < d.items.length; i++) {
       const it = d.items[i];
       if (cat ? it.cat !== cat : hidden.has(it.cat)) continue;
-      if (needle && !d.lower[i].includes(needle)) continue;
-      const v = C ? C.verdict(kind, it, locked) : 'ok';
+      if (needle && !d.lower[i].includes(needle) && !(loose && d.normed[i].includes(loose))) continue;
+      const v = C ? C.verdict(kind, it, locked, undefined, { search: !!needle }) : 'ok';
       if (v === 'ok') list.push(it); else if (v === 'pending') waiting.push(it);
     }
     const gross = (it) => (isMovies ? this.meta.gross(it) : null);

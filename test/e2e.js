@@ -6,7 +6,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { startMock, FILE_SIZE, fileByte } = require('./mock-xtream');
 const { parseVodName, findMatch } = require('../server/vod');
-const { categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
+const { Curator, categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
 const { parseProbe, plan } = require('../server/shrink');
 process.env.PULSETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
 const { start } = require('../server');
@@ -240,6 +240,14 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(titleRegion('FR - Le Film (2010)') === 'foreign' && titleRegion('|DE| Der Film') === 'foreign' && titleRegion('EN - The Matrix') === 'us' && titleRegion('French Kiss (1995)') === 'unknown' && titleRegion('TRON: Legacy') === 'unknown', 'title tags read, title words ignored');
   ok(isAdultName('XXX 18+') && isAdultName('Adults Only') && !isAdultName('Adult Swim') && !isAdultName('Kids 8+'), 'adult categories recognised (not Adult Swim)');
   ok(certLevel('PG') === 1 && certLevel('TV-MA') === 3 && certLevel('NR') === null, 'US ratings mapped to maturity levels');
+  {
+    // TMDB matched "60 Minutes" to the Australian show of that name, with few votes: hidden while browsing, found by name.
+    const cur = new Curator({ cfg: { get: () => ({ vodRegion: 'us', vodMainstream: 'mainstream' }) }, meta: { enabled: () => true, get: () => undefined } });
+    const show = { id: '1', name: 'US| 60 Minutes', cat: 'US NEWS' }, au = { votes: 40, cc: ['AU'], lang: 'en' };
+    ok(cur.verdict('series', show, false, au) === 'no' && cur.verdict('series', show, false, au, { search: true }) === 'ok', 'search is not limited by the mainstream filter or TMDB countries');
+    ok(cur.verdict('series', show, false, undefined) === 'pending' && cur.verdict('series', show, false, undefined, { search: true }) === 'ok', 'search does not wait for TMDB facts');
+    ok(cur.verdict('series', { id: '2', name: 'FR - 60 Minutes', cat: 'US NEWS' }, false, au, { search: true }) === 'no', 'search still respects foreign title tags');
+  }
 
   // ---- region filter: a foreign title in an American-looking category ----
   mock.vod.push({ stream_id: 150, name: 'FR - Le Grand Film (2015)', category_id: '10', container_extension: 'mp4' });
@@ -256,6 +264,11 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   let ms;
   for (let i = 0; i < 40; i++) { ms = await j('/api/vod/items?kind=movies'); if (!ms.checking) break; await sleep(250); }
   ok(ms.total === 1 && ms.items[0].name === 'Big Blockbuster', 'mainstream filter keeps only well-known titles');
+  // Searching by name finds a title the mainstream filter leaves out of browsing (e.g. "60 Minutes").
+  const found = await j('/api/vod/items?kind=movies&q=small%20drama');
+  ok(found.total === 1 && found.items[0].name === 'Small Drama' && !found.checking, 'search finds a title the mainstream filter hides while browsing');
+  ok((await j('/api/vod/items?kind=movies&q=small.drama')).total === 1 && (await j('/api/vod/items?kind=series&q=SPACE%20SHOW')).total === 1, 'search ignores case and punctuation');
+  ok((await j('/api/vod/items?kind=movies&q=no%20such%20title')).total === 0, 'search still finds nothing for a title the provider lacks');
 
   // ---- Netflix-style home ----
   await j('/api/progress/m-100', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pos: 600, dur: 6000 }) });
