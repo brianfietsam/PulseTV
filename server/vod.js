@@ -87,6 +87,7 @@ const META_TTL = 30 * 86400 * 1000;   // TMDB facts (votes, countries, rating) a
 // TMDB facts for provider titles: box office, how well known (votes), where from (countries, language) and the US rating.
 // ids: provider key ("m<streamId>" / "s<seriesId>") -> { t: tmdb id or 0 when TMDB does not know it, at }
 // info: "movie:<tmdbId>" / "tv:<tmdbId>" -> { rev, votes, pop, lang, cc: [...], cert, adult, poster, backdrop, overview, at }
+//   shows also: net (US networks / channels), air (last air date), live (in production or returning)
 class Meta {
   constructor({ tmdb, dataDir }) {
     this.tmdb = tmdb;
@@ -103,7 +104,8 @@ class Meta {
   static type(kind) { return kind === 'series' ? 'tv' : 'movie'; }
 
   _idFresh(r) { return r && (r.t ? Date.now() - r.at < META_TTL : Date.now() - r.at < BO_RETRY); }
-  _infoFresh(i) { return i && Date.now() - i.at < META_TTL; }
+  // Show facts saved before 2.6.0 lack the TV network and air dates the mainstream filter now reads: fetch them again.
+  _infoFresh(i, type) { return i && Date.now() - i.at < META_TTL && (type !== 'tv' || i.net !== undefined); }
 
   // TMDB facts for a provider title: an object, null (TMDB does not know it) or undefined (not looked up yet).
   get(kind, item) {
@@ -111,9 +113,9 @@ class Meta {
     if (!this._idFresh(r)) return undefined;
     if (!r.t) return null;
     const i = this.info[Meta.type(kind) + ':' + r.t];
-    return this._infoFresh(i) ? i : undefined;
+    return this._infoFresh(i, Meta.type(kind)) ? i : undefined;
   }
-  byTmdb(kind, tid) { const i = this.info[Meta.type(kind) + ':' + tid]; return this._infoFresh(i) ? i : undefined; }
+  byTmdb(kind, tid) { const i = this.info[Meta.type(kind) + ':' + tid]; return this._infoFresh(i, Meta.type(kind)) ? i : undefined; }
   gross(item) { const m = this.get('movies', item); return m && m.rev > 0 ? m.rev : null; }
   known(kind, item) { return this.get(kind, item) !== undefined; }
   pending() { return this.queue.length + this.running; }
@@ -184,7 +186,7 @@ class Meta {
   async details(kind, tid) {
     const type = Meta.type(kind), ik = type + ':' + tid;
     const hit = this.info[ik];
-    if (this._infoFresh(hit)) return hit;
+    if (this._infoFresh(hit, type)) return hit;
     const d = await this.tmdb.find(`/${type}/${encodeURIComponent(tid)}`, { append_to_response: type === 'tv' ? 'content_ratings' : 'release_dates' });
     if (!d) { delete this.info[ik]; return null; }
     let cert = '';
@@ -200,6 +202,12 @@ class Meta {
     const v = { rev: num(d.revenue), votes: num(d.vote_count), pop: Math.round(num(d.popularity)), lang: d.original_language || '', cc,
       cert: String(cert).trim().toUpperCase(), adult: !!d.adult, poster: d.poster_path || '', backdrop: d.backdrop_path || '',
       overview: String(d.overview || '').slice(0, 400), at: Date.now() };
+    if (type === 'tv') {
+      // US broadcast, cable and streaming channels the show airs on, and whether it is on the air now or was lately.
+      v.net = (d.networks || []).filter((n) => n && n.name && (!n.origin_country || n.origin_country === 'US')).map((n) => n.name).slice(0, 4);
+      v.air = String(d.last_air_date || '').slice(0, 10);
+      v.live = !!d.in_production || /^returning/i.test(String(d.status || ''));
+    }
     this.info[ik] = v;
     this._save();
     return v;
@@ -328,14 +336,16 @@ class Vod {
   async query({ kind, cat, q, sort, offset = 0, limit = 60, locked = false }) {
     const d = await this.ensure(kind);
     const needle = (q || '').toLowerCase().trim();
+    const loose = needle && norm(needle);   // "greys anatomy" finds "Grey's Anatomy", "60 minutes" finds "60.Minutes"
+    if (loose && !d.normed) d.normed = d.items.map((i) => norm(i.name.replace(/[._]/g, ' ')));
     const hidden = this.hidden(kind);   // an explicitly picked category is shown even if hidden
     const C = this.curator, isMovies = kind === 'movies';
     const list = [], waiting = [];
     for (let i = 0; i < d.items.length; i++) {
       const it = d.items[i];
       if (cat ? it.cat !== cat : hidden.has(it.cat)) continue;
-      if (needle && !d.lower[i].includes(needle)) continue;
-      const v = C ? C.verdict(kind, it, locked) : 'ok';
+      if (needle && !d.lower[i].includes(needle) && !(loose && d.normed[i].includes(loose))) continue;
+      const v = C ? C.verdict(kind, it, locked, undefined, { search: !!needle }) : 'ok';
       if (v === 'ok') list.push(it); else if (v === 'pending') waiting.push(it);
     }
     const gross = (it) => (isMovies ? this.meta.gross(it) : null);

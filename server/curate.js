@@ -119,6 +119,15 @@ function regionAllowed(region, mode) {
 
 const MAINSTREAM = { all: null, mainstream: { movies: 300, series: 150 }, hits: { movies: 3000, series: 1000 } };
 const minVotes = (mode, kind) => (MAINSTREAM[mode] ? MAINSTREAM[mode][kind === 'series' ? 'series' : 'movies'] : 0);
+// In "well-known titles" mode a show also counts when it is on a US network, cable or streaming channel now,
+// or was in the last two years, however few TMDB votes it has (news, talk, daytime and reality shows rarely get votes).
+const RECENT_TV = 2 * 365 * 86400000;
+function onUsTv(m, now = Date.now()) {
+  if (!m || !Array.isArray(m.net) || !m.net.length) return false;
+  if (m.live) return true;
+  const t = Date.parse(m.air || '');
+  return Number.isFinite(t) && now - t <= RECENT_TV;
+}
 
 /* ---------------- parental controls ---------------- */
 
@@ -246,11 +255,15 @@ class Curator {
 
   // One provider title: 'ok' | 'no' | 'pending' (TMDB facts still being looked up).
   // m: TMDB facts (object), null (TMDB does not know it) or undefined (not looked up yet).
-  verdict(kind, item, locked, m = this.meta.get(kind, item)) {
+  // search: the user typed this title's name. The mainstream filter and TMDB's countries only shape what is
+  // offered while browsing, so they never hide a title found by name (a TMDB search can also pick another
+  // country's show of the same name, e.g. the Australian "60 Minutes"). Hidden and foreign-named categories,
+  // foreign title tags and parental controls still apply.
+  verdict(kind, item, locked, m = this.meta.get(kind, item), { search = false } = {}) {
     if (!this.prefilter(item, locked)) return 'no';
-    const region = this.region();
+    const region = search ? 'all' : this.region();
     const tmdb = this.meta.enabled();
-    const votes = tmdb ? minVotes(this.mainstream(), kind) : 0;
+    const votes = tmdb && !search ? minVotes(this.mainstream(), kind) : 0;
     const p = locked ? this.parental() : null;
     if (m === undefined) {
       if (votes || (p && tmdb)) return 'pending';
@@ -258,7 +271,7 @@ class Curator {
       return 'ok';
     }
     if (m && !regionAllowed(metaRegion(m), region)) return 'no';
-    if (votes && (!m || (m.votes || 0) < votes)) return 'no';
+    if (votes && (!m || (m.votes || 0) < votes) && !(kind === 'series' && this.mainstream() === 'mainstream' && onUsTv(m))) return 'no';
     if (p) {
       if (m && m.adult) return 'no';
       const lv = certLevel(m && m.cert);
@@ -298,6 +311,6 @@ class Curator {
 }
 
 module.exports = {
-  Curator, categoryRegion, titleRegion, metaRegion, regionAllowed, certLevel, isAdultName, minVotes,
+  Curator, categoryRegion, titleRegion, metaRegion, regionAllowed, certLevel, isAdultName, minVotes, onUsTv,
   LEVELS, REGIONS, MAINSTREAM, DEFAULT_PARENTAL,
 };

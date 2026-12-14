@@ -613,3 +613,17 @@ html.tv #pivot button:focus{color:var(--ink);outline-offset:4px;box-shadow:none}
 html.tv video:focus{outline:3px solid var(--sel);outline-offset:-3px}
 html.tv #stage .stage-actions button{min-height:48px}
 @media (prefers-reduced-motion:reduce){html.tv .card:focus{transform:none}}
+
+/* ===== Phones: header tabs and library tools =====
+   The section tabs scroll sideways; fade their edges so a tab half out of view reads as "more this way"
+   instead of a stray letter next to the logo. Below 480px the logo keeps only its mark. */
+@media (max-width:760px),(max-height:500px){
+  #pivot{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 16px,#000 calc(100% - 28px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 16px,#000 calc(100% - 28px),transparent 100%);padding-left:8px}
+  /* search + categories button on one row, the two dropdowns side by side on the next, each wide enough for its label */
+  .libtools input{flex:1 1 50%;min-width:0;order:0}
+  .libtools>button{flex:none;order:1;padding:0 14px}
+  .libtools select{flex:1 1 calc(50% - 4px);min-width:0;order:2;padding-left:10px;padding-right:4px;text-overflow:ellipsis}
+}
+@media (max-width:480px){
+  #top .brand .word{display:none}
+}
