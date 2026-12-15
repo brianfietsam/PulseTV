@@ -59,7 +59,7 @@ Optional: under *Settings → Environments → production*, add required reviewe
    - Under *Use workflow from*, choose `main`.
    - Type `RELEASE`.
 
-The run summary lists the version, commit, web app address and installer link.
+The run summary lists the version, commit, web app address and installer link. Once the live site passes its smoke test, the run also publishes a **GitHub Release** `vX.Y.Z` (tagged at the released commit) with the Windows installer and, when signed, the Android TV APK attached.
 
 ## What gets deployed
 ```

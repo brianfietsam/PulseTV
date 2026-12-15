@@ -16,7 +16,7 @@ val appVersionCode: Int = appVersionName.split(".").map { it.toInt() }.let { (ma
 
 // The website the app opens and updates itself from: the release workflow passes PULSETV_WEBSITE.
 val website: String = ((findProperty("pulsetvWebsite") as String?) ?: System.getenv("PULSETV_WEBSITE")
-    ?: System.getenv("LUXXETV_WEBSITE") ?: "https://luxxetv-b537e.web.app").trimEnd('/')
+    ?: System.getenv("LUXXETV_WEBSITE") ?: "https://primetv.party").trimEnd('/')
 require(website.startsWith("https://")) { "PULSETV_WEBSITE must be an https:// address" }
 val commit: String = (System.getenv("GITHUB_SHA") ?: "dev").take(7)
 

@@ -7,6 +7,7 @@ name: Release PulseTV
 #   4. builds the web app with the installer + its update feed (/downloads/server/latest.yml)
 #      and the TV app + its update feed (/downloads/android/latest.json, <site>/tv)
 #   5. deploys Hosting + Firestore rules, then smoke-tests the live site
+#   6. publishes a GitHub Release vX.Y.Z at the released commit, with the installer (and TV app) attached
 # Installed servers then update themselves from the new latest.yml when idle. TV apps load the web
 # app live (and reload it when idle), and install a newer APK when its versionCode goes up.
 #
@@ -211,3 +212,45 @@ jobs:
             echo "- Commit: ${SHA::7}"
             echo "- Installed servers update themselves from $SITE/downloads/server/latest.yml when idle."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    name: GitHub Release
+    needs: [config, deploy]
+    # Runs only once the live site passed its smoke test, so a GitHub Release always matches what is deployed.
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: installer, path: assets }
+      - uses: actions/download-artifact@v4
+        if: needs.config.outputs.android == 'true'
+        with: { name: tv-app, path: tv-app }
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SITE: ${{ needs.config.outputs.website }}
+          VERSION: ${{ needs.config.outputs.version }}
+          SHA: ${{ needs.config.outputs.sha }}
+        run: |
+          tag="v$VERSION"
+          files=(assets/*.exe)
+          tv="not published in this release (no Android signing secrets, see docs/ANDROID_TV.md)"
+          apk=$(ls tv-app/PulseTV-AndroidTV-*.apk 2>/dev/null | head -1 || true)
+          if [ -n "$apk" ]; then files+=("$apk"); tv="$(basename "$apk"), also at $SITE/tv"; fi
+          notes=$(printf '%s\n' \
+            "PulseTV $VERSION, released from commit ${SHA::7} and live at $SITE." \
+            "" \
+            "- Web app: $SITE (Settings → About shows $VERSION)" \
+            "- Windows server: $(basename "${files[0]}") (installed servers update themselves when idle)" \
+            "- Android TV app: $tv")
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # Re-releasing the same version (e.g. after a failed deploy): refresh its files and notes.
+            gh release upload "$tag" "${files[@]}" --clobber
+            gh release edit "$tag" --notes "$notes" --latest
+          else
+            gh release create "$tag" "${files[@]}" --target "$SHA" --title "PulseTV $VERSION" --notes "$notes" --latest
+          fi
+          echo "- GitHub Release: https://github.com/$GH_REPO/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
