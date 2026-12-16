@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "PulseTV",
-  "short_name": "PulseTV",
+  "name": "PrimeTV",
+  "short_name": "PrimeTV",
   "description": "Live TV, movies and recordings from your PC",
   "start_url": "/",
   "scope": "/",

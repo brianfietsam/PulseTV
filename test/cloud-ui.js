@@ -45,7 +45,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   if (!fs.existsSync(path.join(WEB, 'mode.js'))) throw new Error('Run npm run build:web first');
   const ff = findFfmpeg('');
   const fb = await startMockFirebase();
-  Object.assign(process.env, { PULSETV_IDENTITY_BASE: fb.base, PULSETV_SECURETOKEN_BASE: fb.base, PULSETV_FIRESTORE_BASE: fb.base, PULSETV_TUNNEL_NOCHECK: '1' });
+  Object.assign(process.env, { PRIMETV_IDENTITY_BASE: fb.base, PRIMETV_SECURETOKEN_BASE: fb.base, PRIMETV_FIRESTORE_BASE: fb.base, PRIMETV_TUNNEL_NOCHECK: '1' });
   const xport = await freePort();
   const mock = await startMock(xport, ff.path);
 
@@ -60,7 +60,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   const siteUrl = `http://127.0.0.1:${site.address().port}`;
-  process.env.PULSETV_ALLOWED_ORIGINS = siteUrl;
+  process.env.PRIMETV_ALLOWED_ORIGINS = siteUrl;
 
   const { start } = require('../server');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ltv-ui-'));
@@ -376,7 +376,7 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
       const reloaded = tv.waitForEvent('load', { timeout: 15000 }).then(() => true).catch(() => false);
       await tv.evaluate(() => TvMode.checkWeb()).catch(() => {});   // the page reloads under it
       ok(await reloaded, 'TV app: a new web release reloads the idle app');
-      const said = await tv.waitForFunction(() => /PulseTV updated to 9\.9\.9/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 }).then(() => true).catch(() => false);
+      const said = await tv.waitForFunction(() => /PrimeTV updated to 9\.9\.9/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 }).then(() => true).catch(() => false);
       ok(said, 'TV app: it says it was updated');
       await tv.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
       ok(true, 'TV app: after the reload it reconnects to the server by itself');

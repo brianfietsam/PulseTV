@@ -1,9 +1,9 @@
 name: Connect custom domain
 
-# Manual: connects a custom domain (and www.) to the PulseTV web app on Firebase Hosting, allows
+# Manual: connects a custom domain (and www.) to the PrimeTV web app on Firebase Hosting, allows
 # Google sign-in there, and reports the DNS records to create. Run it again to see progress; it
-# changes nothing that is already set up. Then set the PULSETV_WEBSITE variable to https://<domain>
-# and run Release PulseTV, so installed servers trust and update from the new address.
+# changes nothing that is already set up. Then set the PRIMETV_WEBSITE variable to https://<domain>
+# and run Release PrimeTV, so installed servers trust and update from the new address.
 # Uses the same FIREBASE_PROJECT variable and FIREBASE_SERVICE_ACCOUNT secret as the release.
 
 on:

@@ -1,5 +1,5 @@
 ---
-name: PulseTV
+name: PrimeTV
 description: A household DVR and TV guide in the Metro typographic-tile tradition: flat tiles, giant light headings cropped at the edge, one accent that owns every live state.
 colors:
   ground-night: "#000000"
@@ -69,7 +69,7 @@ components:
     padding: "10px 18px"
 ---
 
-# Design System: PulseTV
+# Design System: PrimeTV
 
 ## Logo
 

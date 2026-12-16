@@ -1,5 +1,5 @@
 'use strict';
-require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
+require('./env');   // PRIMETV_* settings (PULSETV_* and LUXXETV_* still accepted)
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -66,7 +66,7 @@ async function start({ dataDir, port, shell }) {
   downloads.onShrunk = (from, to) => watchlist.relocate(from, to);
   const desktopToken = crypto.randomBytes(16).toString('hex');
 
-  // 'luxxetv-ok' predates the PulseTV rename: changing it would sign every browser out.
+  // 'luxxetv-ok' predates the PrimeTV rename: changing it would sign every browser out.
   const authToken = () => crypto.createHmac('sha256', cfg.get().sessionSecret).update('luxxetv-ok:' + (cfg.get().webUsername || '') + '|' + cfg.get().webPassword).digest('hex');
   const cookieOf = (req) => Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));
   const setAuthCookie = (res) => res.setHeader('Set-Cookie', `ltv=${authToken()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 86400}`);
@@ -120,10 +120,10 @@ async function start({ dataDir, port, shell }) {
   const isAdmin = (req) => (principal(req) || {}).role === 'admin';
   const admin = (req, res, next) => (isAdmin(req) ? next() : res.status(403).json({ error: 'Only an admin of this server can do that' }));
 
-  // Browsers allowed to call this server cross-origin: the PulseTV web app (and its preview channels).
+  // Browsers allowed to call this server cross-origin: the PrimeTV web app (and its preview channels).
   const allowedOrigin = (origin) => {
     if (!origin) return false;
-    const extra = [...(cfg.get().remote && cfg.get().remote.allowedOrigins || []), ...String(process.env.PULSETV_ALLOWED_ORIGINS || '').split(',')].map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+    const extra = [...(cfg.get().remote && cfg.get().remote.allowedOrigins || []), ...String(process.env.PRIMETV_ALLOWED_ORIGINS || '').split(',')].map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
     if (extra.includes(origin)) return true;
     // The website this server is linked to, and the one its build belongs to: a release built for a new
     // custom domain must reach servers whose settings still name the old address.
@@ -164,7 +164,7 @@ async function start({ dataDir, port, shell }) {
   // Without a password the server is LAN-only, except for paired web-app users with a session token.
   app.use((req, res, next) => {
     if (!cfg.get().webPassword && isRemote(req) && !OPEN.has(req.path) && !principal(req)) {
-      return res.status(403).send('PulseTV: open it from the PulseTV web app, or set a web password in Settings to allow access from outside your home network.');
+      return res.status(403).send('PrimeTV: open it from the PrimeTV web app, or set a web password in Settings to allow access from outside your home network.');
     }
     next();
   });
@@ -226,7 +226,7 @@ async function start({ dataDir, port, shell }) {
   // home network: without a web password those are admins too, and a child's tablet must not be able to clear the PIN.
   const onThisPc = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !isRemote(req);
   app.post('/api/parental/reset', admin, (req, res) => {
-    if (!onThisPc(req)) return res.status(403).json({ error: 'For safety the PIN can only be reset on the server PC itself (open PulseTV there).' });
+    if (!onThisPc(req)) return res.status(403).json({ error: 'For safety the PIN can only be reset on the server PC itself (open PrimeTV there).' });
     curator.reset(); res.json(curator.parentalPublic(req));
   });
 

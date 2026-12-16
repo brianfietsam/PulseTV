@@ -1,5 +1,5 @@
 'use strict';
-// Renders the PulseTV SVG logos (assets/brand/*.svg, made by build-brand.py) to PNG with Chromium.
+// Renders the PrimeTV SVG logos (assets/brand/*.svg, made by build-brand.py) to PNG with Chromium.
 // Run through build-brand.py; needs Playwright with Chromium (dev tool only, not an app dependency).
 const fs = require('fs');
 const path = require('path');
@@ -12,19 +12,19 @@ const PNG = path.join(BRAND, 'png');
 // [source svg, output file, width in px (height follows the SVG's aspect ratio)]
 const JOBS = [
   // web app (PWA manifest, browser tab, iOS home screen)
-  ['pulsetv-app-icon.svg', 'public/icons/icon-192.png', 192],
-  ['pulsetv-app-icon.svg', 'public/icons/icon-512.png', 512],
-  ['pulsetv-app-icon-maskable.svg', 'public/icons/maskable-512.png', 512],
-  ['pulsetv-app-icon.svg', 'public/icons/apple-touch-icon.png', 180],
-  ['pulsetv-icon-16.svg', 'public/icons/favicon-32.png', 32],
-  ['pulsetv-icon-16.svg', 'public/icons/favicon-16.png', 16],
+  ['primetv-app-icon.svg', 'public/icons/icon-192.png', 192],
+  ['primetv-app-icon.svg', 'public/icons/icon-512.png', 512],
+  ['primetv-app-icon-maskable.svg', 'public/icons/maskable-512.png', 512],
+  ['primetv-app-icon.svg', 'public/icons/apple-touch-icon.png', 180],
+  ['primetv-icon-16.svg', 'public/icons/favicon-32.png', 32],
+  ['primetv-icon-16.svg', 'public/icons/favicon-16.png', 16],
   // Windows server app: window icon, tray (16 px + @2x), installer icon frames
-  ['pulsetv-app-icon.svg', 'assets/icon.png', 512],
-  ['pulsetv-icon-16.svg', 'assets/tray.png', 16],
-  ['pulsetv-icon-16.svg', 'assets/tray@2x.png', 32],
-  ...[16, 32].map((n) => ['pulsetv-icon-16.svg', `assets/brand/png/ico-${n}.png`, n]),
-  ...[24, 48].map((n) => ['pulsetv-app-icon-small.svg', `assets/brand/png/ico-${n}.png`, n]),
-  ...[64, 128, 256].map((n) => ['pulsetv-app-icon.svg', `assets/brand/png/ico-${n}.png`, n]),
+  ['primetv-app-icon.svg', 'assets/icon.png', 512],
+  ['primetv-icon-16.svg', 'assets/tray.png', 16],
+  ['primetv-icon-16.svg', 'assets/tray@2x.png', 32],
+  ...[16, 32].map((n) => ['primetv-icon-16.svg', `assets/brand/png/ico-${n}.png`, n]),
+  ...[24, 48].map((n) => ['primetv-app-icon-small.svg', `assets/brand/png/ico-${n}.png`, n]),
+  ...[64, 128, 256].map((n) => ['primetv-app-icon.svg', `assets/brand/png/ico-${n}.png`, n]),
 ];
 // Every logo also as a PNG for documents, slides and social posts.
 for (const f of fs.readdirSync(BRAND).filter((n) => n.endsWith('.svg')).sort()) {

@@ -1,4 +1,4 @@
-/* PulseTV: original dark card styling (blue-grey, red accent) with the guide layout. */
+/* PrimeTV: original dark card styling (blue-grey, red accent) with the guide layout. */
 
 :root{
   --ground:#0e1116; --card:#171c24; --line:#262d3a; --ink:#e8ecf2; --ink2:#8b95a7;
@@ -593,7 +593,7 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .cu-range label{display:flex;align-items:center;gap:6px;font-size:.9rem}
 .cu-range input[type=number]{width:6em}
 
-/* PulseTV logo: the hairline TV showing a guide (assets/brand), then "Pulse" light + "TV" semibold.
+/* PrimeTV logo: the hairline TV showing a guide (assets/brand), then "Prime" light + "TV" semibold.
    Brand teal whatever accent is picked, so it matches the app icon; frame in the text colour. */
 .brand{--brand:#0a8aa3;display:inline-flex;align-items:center;gap:.4em;line-height:1;white-space:nowrap}
 .brand .word{font-weight:200;letter-spacing:-.01em}

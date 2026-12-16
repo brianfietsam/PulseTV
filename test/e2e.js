@@ -1,5 +1,5 @@
 'use strict';
-// End-to-end: mock provider -> PulseTV server -> record 12s -> live HLS -> verify output with ffprobe-ish checks.
+// End-to-end: mock provider -> PrimeTV server -> record 12s -> live HLS -> verify output with ffprobe-ish checks.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -8,7 +8,7 @@ const { startMock, FILE_SIZE, fileByte } = require('./mock-xtream');
 const { parseVodName, findMatch, Meta } = require('../server/vod');
 const { Curator, onUsTv, categoryRegion, titleRegion, isAdultName, certLevel } = require('../server/curate');
 const { parseProbe, plan } = require('../server/shrink');
-process.env.PULSETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
+process.env.PRIMETV_TMDB_BASE = 'http://127.0.0.1:9099/tmdb/3';
 const { start } = require('../server');
 const { findFfmpeg } = require('../server/ffmpeg');
 

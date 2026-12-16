@@ -1,5 +1,5 @@
 'use strict';
-// Connects a custom domain to the PulseTV web app on Firebase Hosting (run by the
+// Connects a custom domain to the PrimeTV web app on Firebase Hosting (run by the
 // "Connect custom domain" workflow, or locally):
 //
 //   SERVICE_ACCOUNT_JSON="$(cat key.json)" PROJECT=<firebase project> DOMAIN=example.com [WWW=1] node scripts/firebase-domain.js

@@ -1,7 +1,7 @@
 {
-  "name": "pulsetv",
-  "version": "2.6.1",
-  "description": "PulseTV Server - records and serves your IPTV, controlled from the PulseTV web app",
+  "name": "primetv",
+  "version": "2.7.0",
+  "description": "PrimeTV Server - records and serves your IPTV, controlled from the PrimeTV web app",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
@@ -24,8 +24,8 @@
   },
   "build": {
     "appId": "com.luxxetv.dvr",
-    "productName": "PulseTV Server",
-    "executableName": "PulseTV Server",
+    "productName": "PrimeTV Server",
+    "executableName": "PrimeTV Server",
     "files": [
       "electron/**",
       "server/**",
@@ -40,20 +40,20 @@
         "nsis"
       ],
       "icon": "assets/icon.ico",
-      "artifactName": "PulseTV-Server-Setup-${version}.${ext}"
+      "artifactName": "PrimeTV-Server-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "runAfterFinish": true,
-      "shortcutName": "PulseTV Server",
+      "shortcutName": "PrimeTV Server",
       "deleteAppDataOnUninstall": false
     },
     "publish": [
       {
         "provider": "generic",
-        "url": "${env.PULSETV_WEBSITE}/downloads/server",
+        "url": "${env.PRIMETV_WEBSITE}/downloads/server",
         "channel": "latest"
       }
     ],

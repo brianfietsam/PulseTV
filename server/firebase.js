@@ -1,13 +1,13 @@
 'use strict';
-require('./env');   // PULSETV_* settings (LUXXETV_* still accepted)
+require('./env');   // PRIMETV_* settings (PULSETV_* and LUXXETV_* still accepted)
 // Minimal Firebase REST client for the server: an anonymous identity (the server's own account) and
 // Firestore documents. No SDK: the server only needs a handful of calls, and plain REST keeps the
 // installer small and lets the end-to-end test point everything at a local mock.
 
 const ENDPOINTS = () => ({
-  identity: process.env.PULSETV_IDENTITY_BASE || 'https://identitytoolkit.googleapis.com',
-  token: process.env.PULSETV_SECURETOKEN_BASE || 'https://securetoken.googleapis.com',
-  firestore: process.env.PULSETV_FIRESTORE_BASE || 'https://firestore.googleapis.com',
+  identity: process.env.PRIMETV_IDENTITY_BASE || 'https://identitytoolkit.googleapis.com',
+  token: process.env.PRIMETV_SECURETOKEN_BASE || 'https://securetoken.googleapis.com',
+  firestore: process.env.PRIMETV_FIRESTORE_BASE || 'https://firestore.googleapis.com',
 });
 
 // ---- Firestore typed-value codec ----

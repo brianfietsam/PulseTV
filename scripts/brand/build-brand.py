@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds every PulseTV logo file from one definition of the mark.
+"""Builds every PrimeTV logo file from one definition of the mark.
 
     pip install fonttools uharfbuzz pillow
     python3 scripts/brand/build-brand.py            # writes SVGs, then rasterizes them
@@ -12,7 +12,7 @@ now, grey tiles are later. Below about 48 px the hairline frame and the 3-row gu
 small sizes (favicons, tray, small Windows icon frames) use a heavier 2-row cut of the same mark.
 
 The wordmark is Inter (SIL Open Font License) converted to outlines, so the SVGs need no font:
-"Pulse" in ExtraLight, "TV" in SemiBold, the same light/heavy pairing as the app header.
+"Prime" in ExtraLight, "TV" in SemiBold, the same light/heavy pairing as the app header.
 """
 import os
 import subprocess
@@ -112,13 +112,13 @@ TRACK = -0.01
 
 
 def wordmark_width(size):
-    _, a = LIGHT.run('Pulse', size, 0, 0, TRACK)
+    _, a = LIGHT.run('Prime', size, 0, 0, TRACK)
     _, b = BOLD.run('TV', size, 0, 0, TRACK)
     return a + b + TRACK * size
 
 
 def wordmark(x, baseline, size, colors, mono=None):
-    d1, a = LIGHT.run('Pulse', size, x, baseline, TRACK)
+    d1, a = LIGHT.run('Prime', size, x, baseline, TRACK)
     d2, _ = BOLD.run('TV', size, x + a + TRACK * size, baseline, TRACK)
     return (f'<path d="{d1}" fill="{mono or colors["ink"]}"/>'
             f'<path d="{d2}" fill="{mono or colors["tv"]}"/>')
@@ -139,11 +139,11 @@ def write(name, text):
 
 def mark_file(colors, small=False, mono=None, width=MARK_W * 4):
     s = width / MARK_W
-    return svg(width, MARK_H * s, place(mark(colors, small, mono), 0, 0, s), 'PulseTV')
+    return svg(width, MARK_H * s, place(mark(colors, small, mono), 0, 0, s), 'PrimeTV')
 
 
 def stacked(colors, mono=None, bg=None):
-    """The primary logo: the mark with PulseTV under it."""
+    """The primary logo: the mark with PrimeTV under it."""
     pad, mark_w, gap, size = 48, 320, 34, 92
     word_w = wordmark_width(size)
     w = max(mark_w, word_w) + 2 * pad
@@ -153,7 +153,7 @@ def stacked(colors, mono=None, bg=None):
     h = pad + mark_h + gap + cap + pad
     body = place(mark(colors, mono=mono), (w - mark_w) / 2, pad, s)
     body += wordmark((w - word_w) / 2, pad + mark_h + gap + cap, size, colors, mono)
-    return svg(w, h, body, 'PulseTV', bg)
+    return svg(w, h, body, 'PrimeTV', bg)
 
 
 def horizontal(colors, mono=None, bg=None):
@@ -166,14 +166,14 @@ def horizontal(colors, mono=None, bg=None):
     h = mark_h + 2 * pad
     body = place(mark(colors, mono=mono), pad, pad, s)
     body += wordmark(pad + mark_w + gap, pad + (mark_h + cap) / 2, size, colors, mono)
-    return svg(w, h, body, 'PulseTV', bg)
+    return svg(w, h, body, 'PrimeTV', bg)
 
 
 def wordmark_file(colors, mono=None):
     pad, size = 16, 96
     word_w = wordmark_width(size)
     cap = BOLD.cap * size
-    return svg(word_w + 2 * pad, cap + 2 * pad, wordmark(pad, pad + cap, size, colors, mono), 'PulseTV')
+    return svg(word_w + 2 * pad, cap + 2 * pad, wordmark(pad, pad + cap, size, colors, mono), 'PrimeTV')
 
 
 def app_icon(small=False, maskable=False, rounded=False):
@@ -183,7 +183,7 @@ def app_icon(small=False, maskable=False, rounded=False):
     mw = size * frac
     s = mw / MARK_W
     body = place(mark(NIGHT, small), (size - mw) / 2, (size - MARK_H * s) / 2, s)
-    return svg(size, size, body, 'PulseTV', GROUND, 180 if rounded else 0)
+    return svg(size, size, body, 'PrimeTV', GROUND, 180 if rounded else 0)
 
 
 def pixel_icon():
@@ -195,34 +195,34 @@ def pixel_icon():
             + px(3, 5, 5, 2, now) + px(9, 5, 4, 2, later)
             + px(3, 8, 3, 2, now) + px(7, 8, 6, 2, later))
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges" '
-            f'role="img" aria-label="PulseTV"><title>PulseTV</title><rect width="16" height="16" fill="{GROUND}"/>{body}</svg>\n')
+            f'role="img" aria-label="PrimeTV"><title>PrimeTV</title><rect width="16" height="16" fill="{GROUND}"/>{body}</svg>\n')
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     print('SVG logos:')
-    write('pulsetv-logo.svg', stacked(NIGHT))                      # primary: mark + PulseTV under it, for dark grounds
-    write('pulsetv-logo-light.svg', stacked(DAY))                  # ... for light grounds
-    write('pulsetv-logo-on-black.svg', stacked(NIGHT, bg=GROUND))  # with its own black ground
-    write('pulsetv-logo-white.svg', stacked(NIGHT, mono='#ffffff'))
-    write('pulsetv-logo-black.svg', stacked(DAY, mono='#000000'))
-    write('pulsetv-horizontal.svg', horizontal(NIGHT))
-    write('pulsetv-horizontal-light.svg', horizontal(DAY))
-    write('pulsetv-horizontal-white.svg', horizontal(NIGHT, mono='#ffffff'))
-    write('pulsetv-horizontal-black.svg', horizontal(DAY, mono='#000000'))
-    write('pulsetv-wordmark.svg', wordmark_file(NIGHT))
-    write('pulsetv-wordmark-light.svg', wordmark_file(DAY))
-    write('pulsetv-mark.svg', mark_file(NIGHT))
-    write('pulsetv-mark-light.svg', mark_file(DAY))
-    write('pulsetv-mark-white.svg', mark_file(NIGHT, mono='#ffffff'))
-    write('pulsetv-mark-black.svg', mark_file(DAY, mono='#000000'))
-    write('pulsetv-mark-small.svg', mark_file(NIGHT, small=True))  # favicon / tray cut
-    write('pulsetv-mark-small-light.svg', mark_file(DAY, small=True))
-    write('pulsetv-app-icon.svg', app_icon())
-    write('pulsetv-app-icon-rounded.svg', app_icon(rounded=True))
-    write('pulsetv-app-icon-small.svg', app_icon(small=True))
-    write('pulsetv-app-icon-maskable.svg', app_icon(maskable=True))
-    write('pulsetv-icon-16.svg', pixel_icon())
+    write('primetv-logo.svg', stacked(NIGHT))                      # primary: mark + PrimeTV under it, for dark grounds
+    write('primetv-logo-light.svg', stacked(DAY))                  # ... for light grounds
+    write('primetv-logo-on-black.svg', stacked(NIGHT, bg=GROUND))  # with its own black ground
+    write('primetv-logo-white.svg', stacked(NIGHT, mono='#ffffff'))
+    write('primetv-logo-black.svg', stacked(DAY, mono='#000000'))
+    write('primetv-horizontal.svg', horizontal(NIGHT))
+    write('primetv-horizontal-light.svg', horizontal(DAY))
+    write('primetv-horizontal-white.svg', horizontal(NIGHT, mono='#ffffff'))
+    write('primetv-horizontal-black.svg', horizontal(DAY, mono='#000000'))
+    write('primetv-wordmark.svg', wordmark_file(NIGHT))
+    write('primetv-wordmark-light.svg', wordmark_file(DAY))
+    write('primetv-mark.svg', mark_file(NIGHT))
+    write('primetv-mark-light.svg', mark_file(DAY))
+    write('primetv-mark-white.svg', mark_file(NIGHT, mono='#ffffff'))
+    write('primetv-mark-black.svg', mark_file(DAY, mono='#000000'))
+    write('primetv-mark-small.svg', mark_file(NIGHT, small=True))  # favicon / tray cut
+    write('primetv-mark-small-light.svg', mark_file(DAY, small=True))
+    write('primetv-app-icon.svg', app_icon())
+    write('primetv-app-icon-rounded.svg', app_icon(rounded=True))
+    write('primetv-app-icon-small.svg', app_icon(small=True))
+    write('primetv-app-icon-maskable.svg', app_icon(maskable=True))
+    write('primetv-icon-16.svg', pixel_icon())
     # The web app's own favicon (vector; browsers that support it pick it over the PNGs).
     with open(os.path.join(ROOT, 'public', 'icons', 'favicon.svg'), 'w', encoding='utf-8') as fh:
         fh.write(app_icon(small=True))

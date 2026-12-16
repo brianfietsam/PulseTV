@@ -14,14 +14,14 @@ val appVersionCode: Int = appVersionName.split(".").map { it.toInt() }.let { (ma
     major * 10000 + minor * 100 + patch
 }
 
-// The website the app opens and updates itself from: the release workflow passes PULSETV_WEBSITE.
-val website: String = ((findProperty("pulsetvWebsite") as String?) ?: System.getenv("PULSETV_WEBSITE")
-    ?: System.getenv("LUXXETV_WEBSITE") ?: "https://primetv.party").trimEnd('/')
-require(website.startsWith("https://")) { "PULSETV_WEBSITE must be an https:// address" }
+// The website the app opens and updates itself from: the release workflow passes PRIMETV_WEBSITE.
+val website: String = ((findProperty("primetvWebsite") as String?) ?: System.getenv("PRIMETV_WEBSITE")
+    ?: System.getenv("PULSETV_WEBSITE") ?: System.getenv("LUXXETV_WEBSITE") ?: "https://primetv.party").trimEnd('/')
+require(website.startsWith("https://")) { "PRIMETV_WEBSITE must be an https:// address" }
 val commit: String = (System.getenv("GITHUB_SHA") ?: "dev").take(7)
 
 // Release signing comes from the environment (GitHub secrets in the release workflow); see docs/ANDROID_TV.md.
-val keystorePath: String? = System.getenv("PULSETV_KEYSTORE")?.takeIf { it.isNotBlank() }
+val keystorePath: String? = System.getenv("PRIMETV_KEYSTORE")?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.pulsetv.tv"
@@ -41,9 +41,9 @@ android {
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("PULSETV_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("PULSETV_KEY_ALIAS")
-                keyPassword = System.getenv("PULSETV_KEY_PASSWORD")
+                storePassword = System.getenv("PRIMETV_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PRIMETV_KEY_ALIAS")
+                keyPassword = System.getenv("PRIMETV_KEY_PASSWORD")
             }
         }
     }
@@ -55,14 +55,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
             buildConfigField("boolean", "SELF_UPDATE", "true")
-            manifestPlaceholders["appLabel"] = "PulseTV"
+            manifestPlaceholders["appLabel"] = "PrimeTV"
         }
         debug {
             // Installs next to the released app; never updates itself (it is signed with a different key).
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             buildConfigField("boolean", "SELF_UPDATE", "false")
-            manifestPlaceholders["appLabel"] = "PulseTV (dev)"
+            manifestPlaceholders["appLabel"] = "PrimeTV (dev)"
         }
     }
 
