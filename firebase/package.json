@@ -1,9 +1,9 @@
 {
-  "name": "pulsetv-firebase",
+  "name": "primetv-firebase",
   "private": true,
-  "description": "Firestore security rules tests for the PulseTV cloud directory (run against the Firestore emulator)",
+  "description": "Firestore security rules tests for the PrimeTV cloud directory (run against the Firestore emulator)",
   "scripts": {
-    "test:rules": "firebase emulators:exec --only firestore --project demo-pulsetv \"node test/rules.test.js\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-primetv \"node test/rules.test.js\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

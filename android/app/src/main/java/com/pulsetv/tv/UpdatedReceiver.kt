@@ -6,9 +6,9 @@ import android.content.Intent
 import android.util.Log
 
 /**
- * Android closes PulseTV while it replaces the APK. If the update was started from the app,
+ * Android closes PrimeTV while it replaces the APK. If the update was started from the app,
  * open it again (Android may not allow this from the background on newer versions; then the
- * user opens PulseTV from the home screen as usual, already updated).
+ * user opens PrimeTV from the home screen as usual, already updated).
  */
 class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

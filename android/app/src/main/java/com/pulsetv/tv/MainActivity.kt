@@ -28,7 +28,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * PulseTV on Android TV: the PulseTV web app (Firebase Hosting) in a full-screen WebView.
+ * PrimeTV on Android TV: the PrimeTV web app (Firebase Hosting) in a full-screen WebView.
  * The web app is loaded live, so every web release reaches the TV without a new APK
  * (public/tv.js also reloads it after a release, once nothing is playing).
  * The APK itself updates from the same website: see [AppUpdater].
@@ -178,7 +178,7 @@ class MainActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame || sameSite(request.url)) return false
-            // Only the PulseTV website runs inside the app (it alone sees window.PulseTVNative).
+            // Only the PrimeTV website runs inside the app (it alone sees window.PulseTVNative).
             try { startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             catch (e: ActivityNotFoundException) { Toast.makeText(this@MainActivity, R.string.leaving_site, Toast.LENGTH_SHORT).show() }
             return true
@@ -239,5 +239,5 @@ class MainActivity : Activity() {
         web.requestFocus()
     }
 
-    companion object { const val TAG = "PulseTV" }
+    companion object { const val TAG = "PrimeTV" }
 }

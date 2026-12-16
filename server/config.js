@@ -4,18 +4,21 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-// Default media folders. A PC that recorded before the PulseTV rename keeps its LuxxeTV folders.
+// Default media folders. A PC that recorded before a rename keeps its folders: Videos/PulseTV
+// (2.4.0 to 2.6.x) or Videos/LuxxeTV (before 2.4.0).
 const videos = path.join(os.homedir(), 'Videos');
 const mediaDir = (name) => {
-  const legacy = path.join(videos, name.replace('PulseTV', 'LuxxeTV'));
-  try { if (fs.statSync(legacy).isDirectory()) return legacy; } catch { /* none */ }
+  for (const old of ['PulseTV', 'LuxxeTV']) {
+    const legacy = path.join(videos, name.replace('PrimeTV', old));
+    try { if (fs.statSync(legacy).isDirectory()) return legacy; } catch { /* none */ }
+  }
   return path.join(videos, name);
 };
 
 const DEFAULTS = {
   source: { type: 'xtream', server: '', username: '', password: '', m3uUrl: '' },
-  recordDir: mediaDir('PulseTV'),
-  downloadDir: mediaDir('PulseTV Downloads'),
+  recordDir: mediaDir('PrimeTV'),
+  downloadDir: mediaDir('PrimeTV Downloads'),
   tvDir: '',                 // TV show downloads; blank = <downloadDir>/TV Shows
   tvSeasonFolders: true,     // TV Shows/Show/Season 01/...
   tvNaming: 'standard',      // standard "Show - S01E02 - Title" | short "Show - S01E02" | episode "S01E02 - Title"

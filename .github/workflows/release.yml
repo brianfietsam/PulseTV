@@ -1,8 +1,8 @@
-name: Release PulseTV
+name: Release PrimeTV
 
-# Manual release to the single PulseTV Firebase project. Nothing deploys on push.
+# Manual release to the single PrimeTV Firebase project. Nothing deploys on push.
 #   1. runs the full CI suite on the chosen ref
-#   2. builds the Windows server installer pointing at the PulseTV website
+#   2. builds the Windows server installer pointing at the PrimeTV website
 #   3. builds the Android TV app, signed with the release key (when the signing secrets are set)
 #   4. builds the web app with the installer + its update feed (/downloads/server/latest.yml)
 #      and the TV app + its update feed (/downloads/android/latest.json, <site>/tv)
@@ -12,9 +12,9 @@ name: Release PulseTV
 # app live (and reload it when idle), and install a newer APK when its versionCode goes up.
 #
 # Repository settings (Settings → Secrets and variables → Actions):
-#   variable FIREBASE_PROJECT           e.g. pulsetv
+#   variable FIREBASE_PROJECT           e.g. primetv
 #   secret   FIREBASE_SERVICE_ACCOUNT   service-account JSON key for that project
-#   optional variable PULSETV_WEBSITE   custom domain (default https://<project>.web.app; LUXXETV_WEBSITE still works)
+#   optional variable PRIMETV_WEBSITE   custom domain (default https://<project>.web.app; PULSETV_WEBSITE and LUXXETV_WEBSITE still work)
 #   secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #     sign the Android TV app (docs/ANDROID_TV.md). Without them the release publishes no TV app.
 # See docs/DEPLOY.md. Add required reviewers to the "production" environment for an approval step.
@@ -50,7 +50,7 @@ jobs:
         env:
           CONFIRM: ${{ inputs.confirm }}
           PROJECT: ${{ vars.FIREBASE_PROJECT }}
-          WEB: ${{ vars.PULSETV_WEBSITE || vars.LUXXETV_WEBSITE }}
+          WEB: ${{ vars.PRIMETV_WEBSITE || vars.PULSETV_WEBSITE || vars.LUXXETV_WEBSITE }}
           HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
           HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         run: |
@@ -87,8 +87,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Build installer
         env:
-          PULSETV_WEBSITE: ${{ needs.config.outputs.website }}
-          PULSETV_ENV: Production
+          PRIMETV_WEBSITE: ${{ needs.config.outputs.website }}
+          PRIMETV_ENV: Production
         run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
@@ -117,16 +117,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and sign the APK
         env:
-          PULSETV_WEBSITE: ${{ needs.config.outputs.website }}
+          PRIMETV_WEBSITE: ${{ needs.config.outputs.website }}
           GITHUB_SHA: ${{ needs.config.outputs.sha }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          PULSETV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          PULSETV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          PULSETV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PRIMETV_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PRIMETV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PRIMETV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          export PULSETV_KEYSTORE="$RUNNER_TEMP/pulsetv-release.jks"
-          trap 'rm -f "$PULSETV_KEYSTORE"' EXIT
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$PULSETV_KEYSTORE"
+          export PRIMETV_KEYSTORE="$RUNNER_TEMP/primetv-release.jks"
+          trap 'rm -f "$PRIMETV_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$PRIMETV_KEYSTORE"
           (cd android && ./gradlew --no-daemon --stacktrace testReleaseUnitTest lintRelease assembleRelease)
           apk=android/app/build/outputs/apk/release/app-release.apk
           test -f "$apk" || { echo "::error::No signed APK (check the Android signing secrets)"; exit 1; }
@@ -170,11 +170,11 @@ jobs:
         with: { name: tv-app, path: tv-app }
       - name: Build web app with installer, TV app + update feeds
         env:
-          PULSETV_ENV: Production
-          PULSETV_INSTALLER_DIR: installer
-          PULSETV_REQUIRE_INSTALLER: '1'
-          PULSETV_ANDROID_DIR: tv-app
-          PULSETV_REQUIRE_ANDROID: ${{ needs.config.outputs.android == 'true' && '1' || '' }}
+          PRIMETV_ENV: Production
+          PRIMETV_INSTALLER_DIR: installer
+          PRIMETV_REQUIRE_INSTALLER: '1'
+          PRIMETV_ANDROID_DIR: tv-app
+          PRIMETV_REQUIRE_ANDROID: ${{ needs.config.outputs.android == 'true' && '1' || '' }}
           GITHUB_SHA: ${{ needs.config.outputs.sha }}
         run: node scripts/build-web.js
       - uses: google-github-actions/auth@v2
@@ -200,9 +200,9 @@ jobs:
           SHA: ${{ needs.config.outputs.sha }}
         run: |
           {
-            echo "## PulseTV $VERSION released"
+            echo "## PrimeTV $VERSION released"
             echo "- Web app: $SITE"
-            echo "- Server installer: $SITE/downloads/server/PulseTV-Server-Setup-$VERSION.exe"
+            echo "- Server installer: $SITE/downloads/server/PrimeTV-Server-Setup-$VERSION.exe"
             if [ -f dist-web/downloads/android/latest.json ]; then
               echo "- Android TV app $(node -p "require('./dist-web/downloads/android/latest.json').versionName"): $SITE/tv (installed TV apps update themselves)"
             else
@@ -238,10 +238,10 @@ jobs:
           tag="v$VERSION"
           files=(assets/*.exe)
           tv="not published in this release (no Android signing secrets, see docs/ANDROID_TV.md)"
-          apk=$(ls tv-app/PulseTV-AndroidTV-*.apk 2>/dev/null | head -1 || true)
+          apk=$(ls tv-app/PrimeTV-AndroidTV-*.apk 2>/dev/null | head -1 || true)
           if [ -n "$apk" ]; then files+=("$apk"); tv="$(basename "$apk"), also at $SITE/tv"; fi
           notes=$(printf '%s\n' \
-            "PulseTV $VERSION, released from commit ${SHA::7} and live at $SITE." \
+            "PrimeTV $VERSION, released from commit ${SHA::7} and live at $SITE." \
             "" \
             "- Web app: $SITE (Settings → About shows $VERSION)" \
             "- Windows server: $(basename "${files[0]}") (installed servers update themselves when idle)" \
@@ -251,6 +251,6 @@ jobs:
             gh release upload "$tag" "${files[@]}" --clobber
             gh release edit "$tag" --notes "$notes" --latest
           else
-            gh release create "$tag" "${files[@]}" --target "$SHA" --title "PulseTV $VERSION" --notes "$notes" --latest
+            gh release create "$tag" "${files[@]}" --target "$SHA" --title "PrimeTV $VERSION" --notes "$notes" --latest
           fi
           echo "- GitHub Release: https://github.com/$GH_REPO/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"

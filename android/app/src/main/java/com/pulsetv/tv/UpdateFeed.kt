@@ -7,7 +7,7 @@ import java.security.MessageDigest
 
 /**
  * The TV app's update feed, <website>/downloads/android/latest.json, written by scripts/android-feed.js:
- * { "versionName": "1.0.1", "versionCode": 10001, "file": "PulseTV-AndroidTV-1.0.1.apk", "sha256": "…", "bytes": 1234 }
+ * { "versionName": "1.0.1", "versionCode": 10001, "file": "PrimeTV-AndroidTV-1.0.1.apk", "sha256": "…", "bytes": 1234 }
  * Pure logic, so it is unit-tested on the JVM (app/src/test).
  */
 object UpdateFeed {

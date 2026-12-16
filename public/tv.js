@@ -1,5 +1,5 @@
 'use strict';
-/* TV mode: the PulseTV Android TV app (a WebView around this web app), or ?tv=1 in a browser.
+/* TV mode: the PrimeTV Android TV app (a WebView around this web app), or ?tv=1 in a browser.
    - D-pad: arrow keys move focus to the nearest control in that direction (spatial navigation),
      kept inside whichever dialog is open. The player keeps Up/Down for changing channels.
    - Back (from the app), media and channel keys.
@@ -202,12 +202,12 @@ const TvMode = (() => {
   if (window.PULSE_MODE === 'cloud') {
     checkWeb();
     setInterval(checkWeb, CHECK_EVERY);
-    // Coming back to the app (Home button, then PulseTV again) is a good moment to pick up a release.
+    // Coming back to the app (Home button, then PrimeTV again) is a good moment to pick up a release.
     document.addEventListener('visibilitychange', () => { if (!document.hidden) checkWeb(); });
     setInterval(() => { if (pending && idle()) checkWeb(); }, 30000);
     try {
       const was = sessionStorage.getItem('ltv.tv.updated');
-      if (was != null) { sessionStorage.removeItem('ltv.tv.updated'); setTimeout(() => typeof toast === 'function' && toast(`PulseTV updated${was ? ' to ' + was : ''}`), 1500); }
+      if (was != null) { sessionStorage.removeItem('ltv.tv.updated'); setTimeout(() => typeof toast === 'function' && toast(`PrimeTV updated${was ? ' to ' + was : ''}`), 1500); }
     } catch { /* ignore */ }
   }
   T.checkWeb = checkWeb;

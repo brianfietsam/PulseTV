@@ -1,20 +1,20 @@
 'use strict';
-require('../server/env');   // PULSETV_* settings (LUXXETV_* still accepted)
-// Builds the PulseTV web app for Firebase Hosting into dist-web/:
+require('../server/env');   // PRIMETV_* settings (PULSETV_* and LUXXETV_* still accepted)
+// Builds the PrimeTV web app for Firebase Hosting into dist-web/:
 //   - the same UI as the server's own page (public/), switched to cloud mode
 //   - hls.js under /vendor
-//   - the server installer + update feed under /downloads/server (from dist/ or PULSETV_INSTALLER_DIR)
-//   - the Android TV app + its update feed under /downloads/android (from dist-android/ or PULSETV_ANDROID_DIR,
-//     made by scripts/android-feed.js); PulseTV-AndroidTV.apk is the newest one under a fixed name (<site>/tv)
+//   - the server installer + update feed under /downloads/server (from dist/ or PRIMETV_INSTALLER_DIR)
+//   - the Android TV app + its update feed under /downloads/android (from dist-android/ or PRIMETV_ANDROID_DIR,
+//     made by scripts/android-feed.js); PrimeTV-AndroidTV.apk is the newest one under a fixed name (<site>/tv)
 //   - version.json (shown by the deploy workflows' smoke test)
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const OUT = path.resolve(process.env.PULSETV_WEB_OUT || path.join(ROOT, 'dist-web'));
-const INSTALLERS = path.resolve(process.env.PULSETV_INSTALLER_DIR || path.join(ROOT, 'dist'));
-const ANDROID = path.resolve(process.env.PULSETV_ANDROID_DIR || path.join(ROOT, 'dist-android'));
+const OUT = path.resolve(process.env.PRIMETV_WEB_OUT || path.join(ROOT, 'dist-web'));
+const INSTALLERS = path.resolve(process.env.PRIMETV_INSTALLER_DIR || path.join(ROOT, 'dist'));
+const ANDROID = path.resolve(process.env.PRIMETV_ANDROID_DIR || path.join(ROOT, 'dist-android'));
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 let commit = process.env.GITHUB_SHA || '';
@@ -41,7 +41,7 @@ if (fs.existsSync(yml)) {
     if (fs.existsSync(path.join(INSTALLERS, f))) fs.copyFileSync(path.join(INSTALLERS, f), path.join(dl, f));
   }
   installer = { file, version, bytes: fs.statSync(path.join(INSTALLERS, file)).size };
-} else if (process.env.PULSETV_REQUIRE_INSTALLER) {
+} else if (process.env.PRIMETV_REQUIRE_INSTALLER) {
   throw new Error(`No installer found in ${INSTALLERS} (run npm run dist first)`);
 }
 
@@ -56,16 +56,16 @@ if (fs.existsSync(feed)) {
   const out = path.join(OUT, 'downloads', 'android');
   fs.mkdirSync(out, { recursive: true });
   fs.copyFileSync(apk, path.join(out, f.file));
-  fs.copyFileSync(apk, path.join(out, 'PulseTV-AndroidTV.apk'));
+  fs.copyFileSync(apk, path.join(out, 'PrimeTV-AndroidTV.apk'));
   fs.copyFileSync(feed, path.join(out, 'latest.json'));
   tvApp = { versionName: f.versionName, versionCode: f.versionCode, file: f.file, bytes: f.bytes };
-} else if (process.env.PULSETV_REQUIRE_ANDROID) {
+} else if (process.env.PRIMETV_REQUIRE_ANDROID) {
   throw new Error(`No Android TV app found in ${ANDROID} (run scripts/android-feed.js first)`);
 }
 
 const info = {
   version: pkg.version, commit: commit.slice(0, 7), buildDate: new Date().toISOString(),
-  environment: process.env.PULSETV_ENV || 'Development', installer, tvApp,
+  environment: process.env.PRIMETV_ENV || 'Development', installer, tvApp,
 };
 fs.writeFileSync(path.join(OUT, 'version.json'), JSON.stringify(info, null, 2) + '\n');
 console.log(`web app built in ${path.relative(ROOT, OUT) || OUT}`, info);

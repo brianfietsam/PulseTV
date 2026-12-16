@@ -1,5 +1,5 @@
 'use strict';
-/* PulseTV web UI: category rail + time-ruled guide + player. No build step. */
+/* PrimeTV web UI: category rail + time-ruled guide + player. No build step. */
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -38,7 +38,7 @@ async function api(url, opts = {}, retried = false) {
   try {
     r = await fetch(Remote.url(url), { ...opts, headers: { 'Content-Type': 'application/json', ...Remote.headers(), ...unlockHeaders(), ...(opts.headers || {}) },
       body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body });
-  } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your PulseTV server' : e.message); }
+  } catch (e) { throw new Error(Remote.cloud ? 'Cannot reach your PrimeTV server' : e.message); }
   if (r.status === 401) {
     if (Remote.cloud) { if (!retried && await Remote.reauth()) return api(url, opts, true); throw new Error('Please sign in'); }
     fetch('/api/auth').then((x) => x.json()).then(showLogin, () => showLogin()); throw new Error('Please sign in');
@@ -864,13 +864,13 @@ async function loadSettings() {
   $('#urls').hidden = Remote.cloud;
   $('#urls').replaceChildren(el('h2', { textContent: 'open on your tesla or phone' }),
     el('div', { className: 'muted', textContent: `At home (same Wi-Fi): http://<this-PC-IP>:${sys.port}/   (this page: ${location.origin})` }),
-    el('div', { className: 'muted', textContent: 'Away from home: use the PulseTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
+    el('div', { className: 'muted', textContent: 'Away from home: use the PrimeTV web app (see remote access above). It reaches this server through its tunnel, no password or port forwarding needed.' }));
   paintAbout(sys);
 }
 const webAppLine = el('div', { className: 'muted' });
 const tvAppLine = el('div', { className: 'muted' });
 function paintAbout(sys) {
-  $('#about').replaceChildren(el('h2', { textContent: 'about pulsetv' }),
+  $('#about').replaceChildren(el('h2', { textContent: 'about primetv' }),
     el('div', { className: 'muted', textContent: `Server: ${sys.serverName}` }),
     el('div', { className: 'muted', textContent: `Version: ${sys.version}` }),
     el('div', { className: 'muted', textContent: `Commit: ${sys.commit}` }),
@@ -911,7 +911,7 @@ async function loadRemote(keepForm) {
   $('#rmStatus').replaceChildren(
     line('Tunnel', `${TUNNEL_STATE[t.state] || t.state}${t.detail ? ' · ' + t.detail : ''}${t.error ? ' · ' + t.error : ''}`, t.state === 'error'),
     t.url ? line('Server address', t.url) : null,
-    line('PulseTV cloud', c.state === 'online' ? `linked · ${c.projectId}` : c.state === 'off' ? (c.error || 'not set up') : `${c.state}${c.error ? ' · ' + c.error : ''}`, c.state === 'error'),
+    line('PrimeTV cloud', c.state === 'online' ? `linked · ${c.projectId}` : c.state === 'off' ? (c.error || 'not set up') : `${c.state}${c.error ? ' · ' + c.error : ''}`, c.state === 'error'),
     c.website ? el('div', { className: 'st' }, el('span', { className: 'muted', textContent: 'Web app' }), el('a', { href: c.website, target: '_blank', rel: 'noopener', textContent: c.website })) : null);
   const p = c.pairing;
   $('#rmCode').hidden = !p;
@@ -921,8 +921,8 @@ async function loadRemote(keepForm) {
       el('button', { type: 'button', textContent: 'cancel code', onclick: async () => { await api('/api/remote/pairing', { method: 'DELETE' }).catch(() => {}); loadRemote(true); } }));
   }
   // Pairing needs the cloud link: say why the button is off, in words, right under it.
-  const why = c.state === 'online' ? '' : c.state === 'off' ? (c.error || 'Enter the PulseTV web app address under connection below.')
-    : c.state === 'error' ? c.error : 'Connecting to PulseTV cloud…';
+  const why = c.state === 'online' ? '' : c.state === 'off' ? (c.error || 'Enter the PrimeTV web app address under connection below.')
+    : c.state === 'error' ? c.error : 'Connecting to PrimeTV cloud…';
   $('#rmPair').disabled = c.state !== 'online';
   $('#rmPair').title = why;
   $('#rmPairNote').hidden = !why;
@@ -1078,7 +1078,7 @@ function paintInstall() {
   $('#install').hidden = !!window.desktop || installed;   // nothing to offer inside the desktop app or the installed one
   $('#installBtn').hidden = !installPrompt;
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  $('#installHelp').textContent = installPrompt ? 'Put PulseTV on this device with its own icon and full screen.'
+  $('#installHelp').textContent = installPrompt ? 'Put PrimeTV on this device with its own icon and full screen.'
     : ios ? 'In Safari, tap Share, then “Add to Home Screen”.'
       : window.isSecureContext ? 'Open your browser’s menu and choose “Install app” or “Add to Home screen”.'
         : 'A full install needs an https:// address (see the README). Over plain http, your browser’s “Add to Home screen” makes a shortcut.';

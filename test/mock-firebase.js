@@ -1,5 +1,5 @@
 'use strict';
-// A tiny stand-in for the Firebase services PulseTV uses, for the end-to-end tests:
+// A tiny stand-in for the Firebase services PrimeTV uses, for the end-to-end tests:
 //   website:   /__/firebase/init.json, /downloads/server/latest.yml
 //   identity:  /v1/accounts:signUp (anonymous)     token: /v1/token (refresh)
 //   firestore: /v1/projects/<p>/databases/(default)/documents/<path>  GET / PATCH / DELETE

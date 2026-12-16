@@ -1,6 +1,6 @@
 'use strict';
-// PulseTV Server for Windows: runs in the tray, records and serves media, keeps the remote-access
-// tunnel open and updates itself from the installer published on the PulseTV website.
+// PrimeTV Server for Windows: runs in the tray, records and serves media, keeps the remote-access
+// tunnel open and updates itself from the installer published on the PrimeTV website.
 const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, shell, nativeImage, clipboard } = require('electron');
 const path = require('path');
 
@@ -28,13 +28,13 @@ const fatal = (title, e) => {
   console.error(title, e);
   try { dialog.showErrorBox(title, `${e && e.stack ? e.stack : e}\n\nDetails are in ${LOG}`); } catch { /* before ready */ }
 };
-process.on('uncaughtException', (e) => fatal('PulseTV Server error', e));
+process.on('uncaughtException', (e) => fatal('PrimeTV Server error', e));
 process.on('unhandledRejection', (e) => console.error('unhandled rejection', e));
-console.log(`starting PulseTV Server ${app.getVersion()} (${process.platform}-${process.arch}, electron ${process.versions.electron}) from ${process.execPath} args=${JSON.stringify(process.argv.slice(1))}`);
+console.log(`starting PrimeTV Server ${app.getVersion()} (${process.platform}-${process.arch}, electron ${process.versions.electron}) from ${process.execPath} args=${JSON.stringify(process.argv.slice(1))}`);
 
 let start;
 try { ({ start } = require('../server')); }
-catch (e) { app.whenReady().then(() => { fatal('PulseTV Server could not load', e); app.exit(1); }); }
+catch (e) { app.whenReady().then(() => { fatal('PrimeTV Server could not load', e); app.exit(1); }); }
 
 let win, tray, srv, quitting = false, autoUpdater = null;
 const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png'));
@@ -57,7 +57,7 @@ function showWindow(hash = '') {
 
 function createWindow(hash = '') {
   win = new BrowserWindow({
-    width: 1280, height: 820, backgroundColor: '#0e1116', title: 'PulseTV Server', icon, autoHideMenuBar: true, show: false,
+    width: 1280, height: 820, backgroundColor: '#0e1116', title: 'PrimeTV Server', icon, autoHideMenuBar: true, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadURL(`http://127.0.0.1:${srv.port}/?desktop=${srv.desktopToken}${hash}`);   // the fragment survives the sign-in redirect
@@ -104,9 +104,9 @@ function trayStatus() {
 function refreshTray() {
   if (!tray) return;
   const s = trayStatus();
-  tray.setToolTip(`PulseTV Server\n${s.remote}`);
+  tray.setToolTip(`PrimeTV Server\n${s.remote}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open the PulseTV web app', enabled: !!s.website, click: () => shell.openExternal(s.website) },
+    { label: 'Open the PrimeTV web app', enabled: !!s.website, click: () => shell.openExternal(s.website) },
     { label: 'Open on this PC', click: () => showWindow() },
     { label: 'Pair a device…', click: () => showWindow('#remote') },
     { type: 'separator' },
@@ -122,9 +122,9 @@ function refreshTray() {
   ]));
 }
 
-// "Start with Windows" is a Run entry holding the program's path. The PulseTV rename changed the
-// program from "LuxxeTV Server.exe" to "PulseTV Server.exe", so an upgraded PC still points at the
-// old file, which the update removed. Point any such entry (same name, other path) at this program.
+// "Start with Windows" is a Run entry holding the program's path. Each rename changed the
+// program ("LuxxeTV Server.exe", then "PulseTV Server.exe", now "PrimeTV Server.exe"), so an
+// upgraded PC still points at the old file, which the update removed. Point any such entry (same name, other path) at this program.
 function repointAutoStart() {
   if (!app.isPackaged || process.platform !== 'win32') return;
   try {
@@ -148,8 +148,8 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.error('server failed to start', e);
     const inUse = e.code === 'EADDRINUSE';
-    dialog.showErrorBox('PulseTV Server could not start', inUse
-      ? `Port ${e.port || 8484} is already in use. An older PulseTV may still be running: quit it from its tray icon (or Task Manager), then start PulseTV Server again.\n\nDetails are in ${LOG}`
+    dialog.showErrorBox('PrimeTV Server could not start', inUse
+      ? `Port ${e.port || 8484} is already in use. An older PrimeTV may still be running: quit it from its tray icon (or Task Manager), then start PrimeTV Server again.\n\nDetails are in ${LOG}`
       : `${e.message}\n\nDetails are in ${LOG}`);
     return app.exit(1);
   }

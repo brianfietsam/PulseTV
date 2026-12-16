@@ -3,7 +3,7 @@
 // Requests from "the internet" carry X-Forwarded-For, exactly like requests through a tunnel.
 // The website this build belongs to (build-info.json in a release), e.g. a custom domain.
 const BUILD_SITE = 'https://primetv.example';
-process.env.PULSETV_WEBSITE = BUILD_SITE;
+process.env.PRIMETV_WEBSITE = BUILD_SITE;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,18 +28,18 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   ok(parseQuickUrl('2026-11-29T10:00:00Z INF |  https://calm-river-tide.trycloudflare.com  |') === 'https://calm-river-tide.trycloudflare.com', 'cloudflared quick tunnel address parsed');
   ok(parseQuickUrl('INF Starting tunnel') === null, 'no address in unrelated cloudflared output');
   ok(cleanUrl('tv.example.com/') === 'https://tv.example.com' && cleanUrl('') === '', 'public addresses normalised');
-  const y = parseLatestYml("version: 2.1.0\nfiles:\n  - url: PulseTV-Server-Setup-2.1.0.exe\npath: PulseTV-Server-Setup-2.1.0.exe\nsha512: abc==\nreleaseDate: '2026-11-29T00:00:00.000Z'\n");
-  ok(y.version === '2.1.0' && y.path === 'PulseTV-Server-Setup-2.1.0.exe' && y.sha512 === 'abc==', 'electron-builder latest.yml parsed');
+  const y = parseLatestYml("version: 2.1.0\nfiles:\n  - url: PrimeTV-Server-Setup-2.1.0.exe\npath: PrimeTV-Server-Setup-2.1.0.exe\nsha512: abc==\nreleaseDate: '2026-11-29T00:00:00.000Z'\n");
+  ok(y.version === '2.1.0' && y.path === 'PrimeTV-Server-Setup-2.1.0.exe' && y.sha512 === 'abc==', 'electron-builder latest.yml parsed');
   ok(cmpVersion('2.0.10', '2.0.9') > 0 && cmpVersion('2.0.0', '2.0.0') === 0 && cmpVersion('2.1.0-beta.1', '2.1.0') < 0 && cmpVersion('1.9.9', '2.0.0') < 0, 'semantic version comparison');
 
   // ---- set up: mock Firebase + provider, server linked to the mock website, "manual" tunnel ----
   const ff = findFfmpeg('');
   if (!ff) throw new Error('ffmpeg not found');
   const fb = await startMockFirebase();
-  process.env.PULSETV_IDENTITY_BASE = fb.base;
-  process.env.PULSETV_SECURETOKEN_BASE = fb.base;
-  process.env.PULSETV_FIRESTORE_BASE = fb.base;
-  process.env.PULSETV_TUNNEL_NOCHECK = '1';
+  process.env.PRIMETV_IDENTITY_BASE = fb.base;
+  process.env.PRIMETV_SECURETOKEN_BASE = fb.base;
+  process.env.PRIMETV_FIRESTORE_BASE = fb.base;
+  process.env.PRIMETV_TUNNEL_NOCHECK = '1';
   const xtreamPort = await freePort();
   const mock = await startMock(xtreamPort, ff.path);
   const { start } = require('../server');
@@ -177,9 +177,9 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   fb.state.latestYml = '';
   let up = await (await remote('/api/update/check', A, { method: 'POST' })).json();
   ok(up.state === 'error' && /not been published|No server installer/.test(up.error), 'missing update feed reported');
-  fb.state.latestYml = `version: ${NEXT}\npath: PulseTV-Server-Setup-${NEXT}.exe\nsha512: x\n`;
+  fb.state.latestYml = `version: ${NEXT}\npath: PrimeTV-Server-Setup-${NEXT}.exe\nsha512: x\n`;
   up = await (await remote('/api/update/check', A, { method: 'POST' })).json();
-  ok(up.available && up.latest === NEXT && up.mode === 'manual' && up.download === `${fb.base}/downloads/server/PulseTV-Server-Setup-${NEXT}.exe`, 'newer installer on the website detected (headless server: download link)');
+  ok(up.available && up.latest === NEXT && up.mode === 'manual' && up.download === `${fb.base}/downloads/server/PrimeTV-Server-Setup-${NEXT}.exe`, 'newer installer on the website detected (headless server: download link)');
   fb.state.latestYml = 'version: 1.9.0\npath: old.exe\n';
   up = await (await remote('/api/update/check', A, { method: 'POST' })).json();
   ok(!up.available && up.state === 'current', 'older installer on the website is ignored');
@@ -192,7 +192,7 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; while (Date.
   const { Updater } = require('../server/updater');
   let busy = 'a recording is running';
   const u = new Updater({ cfg: app.cfg, current: '2.0.0', website: () => fb.base, shell: fakeShell, busy: () => busy, log: () => {} });
-  fb.state.latestYml = 'version: 2.0.1\npath: PulseTV-Server-Setup-2.0.1.exe\n';
+  fb.state.latestYml = 'version: 2.0.1\npath: PrimeTV-Server-Setup-2.0.1.exe\n';
   await u.check();
   ok(calls.join() === 'check' && u.status().state === 'downloading', 'Windows app downloads a newer version through electron-updater');
   u.event('downloaded', { version: '2.0.1' });
