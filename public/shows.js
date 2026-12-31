@@ -54,6 +54,20 @@ function epWhen(ms) {
   if (d < 0 && d > -30) return -d + ' days ago';
   return shortDay(ms);
 }
+// 'YYYY-MM-DD' as "Jan 5, 2021"; '' when it is not a date.
+function airDay(d) {
+  const t = /^\d{4}-\d\d-\d\d$/.test(d || '') ? Date.parse(d + 'T00:00:00Z') : NaN;
+  return isNaN(t) ? '' : new Date(t).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+const todayYmd = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const airedText = (d) => { const s = airDay(d); return s && `${d > todayYmd() ? 'airs' : 'aired'} ${s}`; };
+// "aired Jan 5, 2021 – Mar 9, 2021" for a season, from the episodes whose dates are known.
+function seasonAired(eps) {
+  const days = eps.map((e) => e.airDate).filter(airDay).sort();
+  if (!days.length) return '';
+  const a = days[0], b = days[days.length - 1];
+  return airedText(a) + (a === b ? '' : ` – ${airDay(b)}`);
+}
 const epLine = (e) => (e ? `S${e.season}E${e.num} ${epWhen(e.date)}` : '');
 
 // The Discover tab of both pages: what differs between tv shows and movies.
@@ -224,6 +238,12 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
     await api(`/api/shows/${encodeURIComponent(it.id)}/kids`, { method: 'PUT', body: { on } });
     toast(`New episodes will be saved in ${on ? 'Kids TV Shows' : 'TV Shows'}. Episodes you have stay where they are.`);
   });
+  if (!current() || !flat.some((e) => e.season > 0 && !airDay(e.airDate))) return;
+  let dates;   // extra detail only: the list stays as it is when TMDB (or an older server) has no answer
+  try { dates = await api(`/api/vod/series/${encodeURIComponent(it.id)}/airdates`); } catch { return; }
+  if (!current() || !Object.keys(dates).length) return;
+  flat.forEach((e) => { if (dates[e.id]) e.airDate = dates[e.id]; });
+  await refresh();
 }
 
 // The episode to offer first: the one you are part way through, else the one after the last you watched.
@@ -260,12 +280,13 @@ function renderShow(it, s, flat, st, pr, ui, refresh) {
       el('button', { type: 'button', textContent: 'search for missing', onclick: async () => { await checkShows(it.id); refresh(); } })));
   }
   const E = st.episodes;
-  for (const se of s.seasons) {
+  for (const se of [...s.seasons].sort((a, b) => b.season - a.season)) {   // newest season first, specials last
     const eps = se.episodes.map((e) => flat.find((x) => x.id === e.id));
     const have = eps.filter((e) => E[e.id] && E[e.id].status === 'downloaded').length;
     const monCount = eps.filter((e) => E[e.id] && E[e.id].monitored).length;
     const seasonOn = mon ? monCount > 0 : false;
     const label = se.season === 0 ? 'Specials' : `Season ${se.season}`;
+    const aired = seasonAired(eps);
     body.push(el('div', { className: 'season' },
       el('div', { className: 'sh' },
         mon ? monToggle(seasonOn, monCount && monCount < eps.length, `${label}: ${seasonOn ? 'stop monitoring' : 'monitor'}`, async () => {
@@ -273,7 +294,8 @@ function renderShow(it, s, flat, st, pr, ui, refresh) {
           catch (e) { toast(e.message, true); }
           refresh();
         }) : null,
-        el('b', { textContent: `${label} · ${eps.length} episodes${have ? ` · ${have} downloaded` : ''}` }),
+        el('div', { className: 'st' }, el('b', { textContent: `${label} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'}${have ? ` · ${have} downloaded` : ''}` }),
+          aired ? el('small', { textContent: aired }) : null),
         el('button', { type: 'button', textContent: '⬇ season', onclick: () => { queue({ type: 'season', seriesId: it.id, kids: ui.kid.kids, season: se.season }, `${it.name} ${label.toLowerCase()}`); setTimeout(refresh, 600); } })),
       ...eps.map((e) => epRow(it, e, E[e.id] || {}, pr['e-' + e.id], mon, watch, refresh, ui))));
   }
@@ -286,12 +308,11 @@ function monToggle(on, partial, label, fn) {
 }
 
 function epRow(it, e, x, p, mon, watch, refresh, ui) {
-  const bits = [];
+  const bits = [airedText(e.airDate)].filter(Boolean);
   if (STATUS_TEXT[x.status]) bits.push(x.status === 'downloading' && x.progress ? `downloading ${Math.floor(x.progress * 100)}%` : STATUS_TEXT[x.status]);
   if (x.status === 'failed' && x.error) bits.push(x.error);
   if (p && p.watched) bits.push('watched');
   else if (p && p.pos >= 15) bits.push(p.dur ? `${Math.max(1, Math.round((p.dur - p.pos) / 60))} min left` : 'started');
-  if (e.airDate) bits.push(e.airDate);
   const watched = !!(p && p.watched);
   return el('div', { className: 'ep' + (watched ? ' seen' : '') + (x.status === 'downloaded' ? ' have' : '') },
     mon ? monToggle(x.monitored, false, `Episode ${e.num}: ${x.monitored ? 'stop monitoring' : 'monitor'}`, async () => {

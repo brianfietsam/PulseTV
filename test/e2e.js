@@ -203,6 +203,8 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(sr1.total === 1, 'series list');
   const show = await j('/api/vod/series/7');
   ok(show.seasons.length === 2 && show.seasons[0].episodes.length === 2, 'series seasons/episodes');
+  const air = await j('/api/vod/series/7/airdates');
+  ok(show.seasons[0].episodes[0].airDate === '2021-01-05' && JSON.stringify(air) === '{"601":"2022-02-08"}', 'air dates the provider lacks come from TMDB');
 
   const waitDl = async (n) => { let d; for (let i = 0; i < 40; i++) { d = await j('/api/downloads'); if (d.jobs.length >= n && d.jobs.every((x) => x.status === 'done' || x.status === 'failed')) break; await sleep(250); } return d; };
   await post('/api/downloads', { type: 'movie', id: mv.items[0].id });

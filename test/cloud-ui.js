@@ -273,6 +273,19 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   ok((await page.textContent('#tvHome')).includes('Space Show'), 'tv shows home lists the provider’s popular show');
   if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'shows-home.png') });
 
+  // ---- a show: newest season first, with air dates ----
+  await page.click('#tvHome .hrow .card');
+  await page.waitForFunction(() => /2022/.test(document.querySelector('#shBody').textContent), null, { timeout: 30000 });
+  const seasons = await page.locator('#shBody .season .st').allTextContents();
+  ok(seasons.length === 2 && /^Season 2 .*aired Feb 8, 2022$/.test(seasons[0]) && /^Season 1 .*aired Jan 5, 2021 – Jan 12, 2021$/.test(seasons[1]), `seasons newest first with their air dates (${seasons.join(' | ')})`);
+  ok(/^aired Jan 5, 2021/.test(await page.locator('#shBody .ep', { hasText: 'Pilot' }).locator('small').textContent()), 'episodes show the date they aired');
+  ok(/S1E1/.test(await page.textContent('#shActions')), 'play still starts from the first episode');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'show-seasons.png') });
+  await page.setViewportSize({ width: 360, height: 780 });
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'show-seasons-phone.png') });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.click('#shClose');
+
   // ---- tv shows "Browse all" on a phone: search by name, readable dropdowns, header tabs ----
   await page.setViewportSize({ width: 360, height: 780 });
   await page.click('#tvLists [data-list="library"]');
