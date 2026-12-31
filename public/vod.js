@@ -156,6 +156,7 @@ function showSheet(title, { poster = '', meta = [], plot = '', actions = [] } = 
   sheetPoster(poster);
   $('#shMeta').textContent = meta.filter(Boolean).join(' · ');
   $('#shActions').replaceChildren(...actions);
+  $('#shKids').replaceChildren();
   $('#shPlot').textContent = plot;
   $('#shFacts').replaceChildren(); $('#shBody').replaceChildren();
   $('#sheet').hidden = false;
@@ -175,19 +176,54 @@ function sheetFacts(pairs) {
 const runtime = (min) => (min ? (min >= 60 ? `${Math.floor(min / 60)}h ` : '') + `${min % 60}m` : '');
 const trailerLink = (url) => (url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: 'watch on YouTube' }) : '');
 
+/* ---------- kids or not: which folder a title is saved in ---------- */
+// The "save in" choice on an info panel. st: { kids: the user's choice (undefined = go with the suggestion), aud: the
+// server's suggestion, off: no choice to offer }. onPick saves a change right away (monitored shows, watchlist).
+function kidsChooser(kind, st, onPick) {
+  const note = el('small', { className: 'muted' });
+  const paint = () => {
+    const cur = st.kids ?? (st.aud ? st.aud.kids : undefined);
+    btns.forEach((b, i) => { const on = cur === !!i; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    note.textContent = !st.aud ? 'checking who it’s for…' : (st.aud.kids ? 'Suggested: kids. ' : '') + (st.aud.reason || 'No age rating found.');
+    box.hidden = !!st.off;
+  };
+  const btns = (kind === 'movies' ? ['Movies', 'Kids Movies'] : ['TV Shows', 'Kids TV Shows']).map((textContent, i) => el('button', { type: 'button', textContent, onclick: async () => {
+    const before = st.kids;
+    st.kids = !!i; paint();
+    if (!onPick) return;
+    try { await onPick(st.kids); } catch (e) { st.kids = before; paint(); toast(e.message, true); }
+  } }));
+  const box = el('div', { className: 'kidpick', role: 'group', 'aria-label': 'Save in' }, el('span', { textContent: 'save in' }), ...btns, note);
+  box.paint = paint;
+  paint();
+  return box;
+}
+// Ask the server who a provider title is for, and show the choice once the panel is up.
+function askKids(kind, id, st, onPick) {
+  if (Parental.locked()) return;
+  const box = kidsChooser(kind, st, onPick);
+  $('#shKids').replaceChildren(box);
+  api(`/api/vod/audience?kind=${kind}&id=${encodeURIComponent(id)}`)
+    .then((a) => { st.aud = a; }, (e) => { if (e.status === 404) st.off = true; else st.aud = { kids: false, reason: '' }; })   // 404: a server from before 2.8.0
+    .then(box.paint);
+}
+
 async function queue(body, what) {
   try {
     const r = await api('/api/downloads', { method: 'POST', body });
-    toast(`${r.queued} ${r.queued === 1 ? 'download' : 'downloads'} queued: ${what}`);
+    if (r.jobs && r.jobs.every((j) => j.status === 'done')) return toast(`Nothing to download: ${what} is ${r.jobs[0].note || 'already downloaded'}`);
+    toast(`${r.queued} ${r.queued === 1 ? 'download' : 'downloads'} queued${r.kids ? ' in the kids folder' : ''}: ${what}`);
   } catch (e) { toast(e.message, true); }
 }
 
 async function openSheet(v, it) {
   const meta = [it.year || '', it.rating ? '★ ' + it.rating.toFixed(1) : '', it.gross ? money(it.gross) + ' worldwide box office' : ''];
   if (v === 'movies') {
+    const kid = {};
     const current = showSheet(it.name, { poster: it.logo, meta, plot: 'loading movie info…', actions: [
       el('button', { type: 'button', className: 'solid', textContent: '▶ watch now', onclick: () => { sheetClose(); playVod('m-' + it.id, it.ext, it.name); } }),
-      Parental.locked() ? null : el('button', { type: 'button', textContent: '⬇ download', onclick: () => { queue({ type: 'movie', id: it.id }, it.name); sheetClose(); } })] });
+      Parental.locked() ? null : el('button', { type: 'button', textContent: '⬇ download', onclick: () => { queue({ type: 'movie', id: it.id, kids: kid.kids }, it.name); sheetClose(); } })] });
+    askKids('movies', it.id, kid);
     let m;
     try { m = await api('/api/vod/movie/' + encodeURIComponent(it.id)); }
     catch (e) { if (current()) $('#shPlot').textContent = 'Movie info is unavailable: ' + e.message; return; }

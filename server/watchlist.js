@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const { findMatch } = require('./vod');
+const { audienceOf } = require('./audience');
+const { kidsMovieDir } = require('./config');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const safe = (s) => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -41,6 +43,9 @@ class Watchlist {
     return (c.movieDir || '').trim() || path.join(c.downloadDir, 'Movies');   // so they show up under Downloads
   }
 
+  // Movies marked "kids" have their own folder.
+  dirOf(item) { return item.kids ? kidsMovieDir(this.cfg.get()) : this.movieDir(); }
+
   save() {
     this.lastSave = Date.now();
     const tmp = this.file + '.tmp';
@@ -51,7 +56,8 @@ class Watchlist {
 
   get(tmdbId) { return this.items.find((i) => String(i.tmdbId) === String(tmdbId)) || null; }
 
-  async add(tmdbId) {
+  // kids: true / false as chosen by the user; left out, the movie's rating and genres decide.
+  async add(tmdbId, { kids } = {}) {
     const id = parseInt(tmdbId, 10);
     if (!(id > 0)) throw new Error('Invalid movie id');
     const have = this.get(id);
@@ -61,6 +67,7 @@ class Watchlist {
       tmdbId: m.id, title: m.title, originalTitle: m.originalTitle, year: m.year, poster: m.poster,
       theatrical: m.theatrical, digital: m.digital, digitalEstimate: m.digitalEstimate,
       addedAt: Date.now(), status: 'waiting', vod: null, file: null, bytes: 0, total: 0, error: null,
+      kids: typeof kids === 'boolean' ? kids : audienceOf({ cert: m.certification, genres: m.genreIds }).kids,
     };
     this.items.push(item);
     this.save();
@@ -69,12 +76,22 @@ class Watchlist {
     return this.pub(item);
   }
 
+  // Change the folder a movie will be saved in, until its download starts.
+  setKids(tmdbId, on) {
+    const item = this.get(tmdbId);
+    if (!item) throw new Error('This movie is not on your watchlist');
+    if (item.file && item.kids !== !!on) throw new Error('This movie is already downloaded or downloading, so its folder can’t be changed');
+    item.kids = !!on;
+    this.save();
+    return this.pub(item);
+  }
+
   remove(tmdbId, { deleteFile = false } = {}) {
     const item = this.get(tmdbId);
     if (!item) return false;
     if (this.current && this.current.item === item) this.current.abort('removed');
     this.items = this.items.filter((i) => i !== item);
-    const p = item.file && path.join(this.movieDir(), item.file);
+    const p = item.file && path.join(this.dirOf(item), item.file);
     try { if (p) fs.unlinkSync(p + PART); } catch { /* none */ }
     if (deleteFile && p && item.status === 'done') { if (this.onRemove) this.onRemove(p); try { fs.unlinkSync(p); } catch { /* gone */ } }
     this.save();
@@ -146,7 +163,7 @@ class Watchlist {
   }
 
   async _download(item) {
-    const dir = this.movieDir();
+    const dir = this.dirOf(item);
     fs.mkdirSync(dir, { recursive: true });
     if (!item.file) {
       const base = safe(`${item.title}${item.year ? ` (${item.year})` : ''}`);
@@ -242,7 +259,7 @@ class Watchlist {
     return {
       tmdbId: i.tmdbId, title: i.title, year: i.year, poster: i.poster, theatrical: i.theatrical, digital: i.digital,
       digitalEstimate: i.digitalEstimate, addedAt: i.addedAt, status: i.status, error: i.error, bytes: i.bytes, total: i.total,
-      file: i.file, providerName: i.vod && i.vod.name, foundAt: i.foundAt, doneAt: i.doneAt, lastChecked: i.lastChecked,
+      file: i.file, kids: !!i.kids, providerName: i.vod && i.vod.name, foundAt: i.foundAt, doneAt: i.doneAt, lastChecked: i.lastChecked,
       playable: !!(i.file && i.status === 'done' && /\.(mp4|m4v)$/i.test(i.file)),
     };
   }
@@ -252,17 +269,17 @@ class Watchlist {
   status() {
     const hours = Math.max(0.25, +this.cfg.get().movieCheckHours || 3);
     return { checking: this.state.checking, lastCheck: this.state.lastCheck || 0, nextCheck: (this.state.lastCheck || Date.now()) + hours * 3600000,
-      lastError: this.state.lastError, downloading: this.current ? this.pub(this.current.item) : null, movieDir: this.movieDir() };
+      lastError: this.state.lastError, downloading: this.current ? this.pub(this.current.item) : null, movieDir: this.movieDir(), kidsDir: kidsMovieDir(this.cfg.get()) };
   }
 
   // Partial files this list still owns.
   partFiles() {
-    return new Set(this.items.filter((i) => i.file && i.status !== 'done').map((i) => path.resolve(this.movieDir(), i.file + PART)));
+    return new Set(this.items.filter((i) => i.file && i.status !== 'done').map((i) => path.resolve(this.dirOf(i), i.file + PART)));
   }
 
   // A downloaded movie was re-encoded under a new name.
   relocate(from, to) {
-    const item = this.items.find((i) => i.file && path.resolve(this.movieDir(), i.file) === path.resolve(from));
+    const item = this.items.find((i) => i.file && path.resolve(this.dirOf(i), i.file) === path.resolve(from));
     if (!item) return;
     item.file = path.basename(to);
     try { item.bytes = item.total = fs.statSync(to).size; } catch { /* keep old numbers */ }
@@ -272,7 +289,7 @@ class Watchlist {
   resolve(tmdbId) {
     const i = this.get(tmdbId);
     if (!i || i.status !== 'done' || !i.file) return null;
-    const f = path.join(this.movieDir(), path.basename(i.file));
+    const f = path.join(this.dirOf(i), path.basename(i.file));
     return fs.existsSync(f) ? f : null;
   }
 

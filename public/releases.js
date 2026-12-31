@@ -35,10 +35,11 @@ async function toggleWatch(m, btn) {
     if (m.watch) {
       if (!confirm(`Stop watching for “${m.title}”?`)) return;
       await api('/api/watchlist/' + m.id, { method: 'DELETE' });
-      m.watch = null;
+      m.watch = null; m.kids = null;
     } else {
-      const w = await api('/api/watchlist', { method: 'POST', body: { tmdbId: m.id } });
-      m.watch = w.status;
+      const w = await api('/api/watchlist', { method: 'POST', body: { tmdbId: m.id, kids: m.kidPick } });
+      m.watch = w.status; m.kids = w.kids;
+      if (w.kids) toast(`${m.title} will be saved in Kids Movies`);
       // Give the immediate provider check a moment, then show its result.
       setTimeout(async () => { const l = await api('/api/watchlist').catch(() => null); const x = l && l.items.find((i) => i.tmdbId === m.id); if (x) { m.watch = x.status; paint(m); } countWatch(l); }, 2500);
     }
@@ -74,11 +75,20 @@ async function openRelease(m) {
     m.digital ? `Streaming ${fmtDay(m.digital)}` : m.digitalEstimate ? `Streaming est. ~${fmtDay(m.digitalEstimate)}` : 'Streaming not announced'].filter(Boolean).join(' · ');
   const current = showSheet(`${m.title}${m.year ? ` (${m.year})` : ''}`, { poster: m.poster, meta: [dates()], plot: m.overview || 'loading movie info…', actions: [btn] });
   paintBtn(m, btn);
+  const kid = { kids: m.watch ? !!m.kids : m.kidPick };
   let x;
   try { x = await api('/api/movies/info/' + m.id); }
   catch (e) { if (current() && !m.overview) $('#shPlot').textContent = 'Movie info is unavailable: ' + e.message; return; }
   if (!current()) return;
-  Object.assign(m, { theatrical: x.theatrical, digital: x.digital, digitalEstimate: x.digitalEstimate, onProvider: x.onProvider, watch: x.watch });
+  Object.assign(m, { theatrical: x.theatrical, digital: x.digital, digitalEstimate: x.digitalEstimate, onProvider: x.onProvider, watch: x.watch, kids: x.kids });
+  if (x.audience && !Parental.locked()) {
+    kid.aud = x.audience;
+    if (m.watch) kid.kids = !!m.kids;
+    $('#shKids').replaceChildren(kidsChooser('movies', kid, async (on) => {
+      if (m.watch) { m.kids = (await api(`/api/watchlist/${m.id}/kids`, { method: 'PUT', body: { on } })).kids; if (releasesShown() && mvList === 'watchlist' && !mvSearch) loadWatchlist(); }
+      m.kidPick = on;
+    }));
+  }
   if (x.poster) sheetPoster(x.poster);
   $('#shTagline').textContent = x.tagline;
   $('#shMeta').textContent = [x.certification, runtime(x.runtime), x.rating ? '★ ' + x.rating.toFixed(1) : ''].filter(Boolean).join(' · ');
@@ -101,7 +111,7 @@ function movieCard(m) {
   const card = el('div', { className: 'mv' }, opens(el('div', { className: 'hit' }, poster,
     el('div', { className: 'body' },
       el('div', { className: 'ttl', textContent: `${m.title}${m.year ? ` (${m.year})` : ''}` }),
-      m.certification || m.rating ? el('div', { className: 'dt', textContent: [m.certification, m.rating ? `★ ${m.rating.toFixed(1)}` : ''].filter(Boolean).join(' · ') }) : '',
+      m.certification || m.rating || m.audience?.kids ? el('div', { className: 'dt', textContent: [m.certification, m.audience?.kids ? 'kids' : '', m.rating ? `★ ${m.rating.toFixed(1)}` : ''].filter(Boolean).join(' · ') }) : '',
       ...dateLines(m))), m), btn);
   paintBtn(m, btn);
   return card;
@@ -142,13 +152,13 @@ async function loadWatchlist() {
   const st = r.status;
   $('#wBar').hidden = false;
   $('#wInfo').textContent = st.checking ? 'Checking your provider…'
-    : `${st.lastCheck ? 'Last checked ' + stamp(st.lastCheck) : 'Not checked yet'}${st.lastError ? ' · ✘ ' + st.lastError : ''} · saves to ${st.movieDir}`;
+    : `${st.lastCheck ? 'Last checked ' + stamp(st.lastCheck) : 'Not checked yet'}${st.lastError ? ' · ✘ ' + st.lastError : ''} · saves to ${st.movieDir}${r.items.some((i) => i.kids) ? ` · kids to ${st.kidsDir}` : ''}`;
   $('#wCheck').disabled = st.checking;
   $('#mvMsg').textContent = r.items.length ? 'Movies you marked download automatically as soon as they appear on your provider (CAM/TS copies are skipped).' : '';
   countWatch(r);
   if (!r.items.length) { $('#movies').replaceChildren(el('p', { className: 'muted', textContent: 'Nothing on your watchlist. Tap “＋ Download when available” on any movie.' })); return; }
   $('#movies').replaceChildren(...r.items.map((w) => {
-    const info = [];
+    const info = w.kids ? ['Kids'] : [];
     if (w.theatrical) info.push(`Theaters ${fmtDay(w.theatrical)}`);
     info.push(w.digital ? `Streaming ${fmtDay(w.digital)}` : w.digitalEstimate ? `Streaming est. ~${fmtDay(w.digitalEstimate)}` : 'Streaming not announced');
     let line = WSTAT[w.status];
