@@ -94,6 +94,8 @@ main{flex:1;min-height:0;display:flex}
 .empty{padding:24px 0;max-width:34rem}
 .empty .big{font:200 clamp(1.75rem,3.2vw,2.5rem)/1.15 var(--f-display);margin-bottom:8px}
 .empty p{margin:0;color:var(--ink2)}
+.grid > .empty{grid-column:1/-1}
+.empty button{margin:8px 0 16px}
 
 /* tilt-on-press: the Metro tile response */
 .tile-press{transform:perspective(520px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) scale(.975)!important;transition:transform .1s var(--ease)}
