@@ -20,6 +20,8 @@ const DEFAULTS = {
   recordDir: mediaDir('PrimeTV'),
   downloadDir: mediaDir('PrimeTV Downloads'),
   tvDir: '',                 // TV show downloads; blank = <downloadDir>/TV Shows
+  kidsMovieDir: '',          // movies saved as "kids"; blank = <downloadDir>/Kids Movies
+  kidsTvDir: '',             // shows saved as "kids"; blank = <downloadDir>/Kids TV Shows
   tvSeasonFolders: true,     // TV Shows/Show/Season 01/...
   tvNaming: 'standard',      // standard "Show - S01E02 - Title" | short "Show - S01E02" | episode "S01E02 - Title"
   tvMonitor: 'all',          // default for newly monitored shows (see server/shows.js)
@@ -58,6 +60,11 @@ const DEFAULTS = {
   sessionSecret: '',
 };
 
+// Folders for downloads marked "kids", shared by the download queue and the movie watchlist.
+const KIDS_MOVIES = 'Kids Movies', KIDS_TV = 'Kids TV Shows';
+const kidsMovieDir = (c) => (c.kidsMovieDir || '').trim() || path.join(c.downloadDir, KIDS_MOVIES);
+const kidsTvDir = (c) => (c.kidsTvDir || '').trim() || path.join(c.downloadDir, KIDS_TV);
+
 class Config {
   constructor(dataDir) {
     this.dataDir = dataDir;
@@ -88,4 +95,4 @@ class Config {
   }
 }
 
-module.exports = { Config, DEFAULTS };
+module.exports = { Config, DEFAULTS, KIDS_MOVIES, KIDS_TV, kidsMovieDir, kidsTvDir };

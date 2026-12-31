@@ -613,6 +613,59 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok(!(await j('/api/shows/7', { method: 'DELETE' })).error && (await j('/api/shows')).items.length === 0, 'stop monitoring');
   ok(fs.existsSync(path.join(tvDir, 'Space Show', 'Season 01', 'Space Show - S01E01 - Pilot.mp4')), 'stopping keeps downloaded episodes');
 
+  // ---- kids: suggested from rating and genres, saved in folders of their own ----
+  {
+    const { audienceOf } = require('../server/audience');
+    const kid = (o) => audienceOf(o).kids;
+    ok(kid({ cert: 'TV-Y7', kind: 'series' }) && kid({ cert: 'G', genres: [16] }) && kid({ cert: 'PG', genres: [10751] }) && kid({ cat: 'Kids' }) && kid({ genres: [16, 10751] }), 'kids suggested: kids ratings, family films, kids categories');
+    ok(!kid({ cert: 'PG-13', genres: [10751] }) && !kid({ cert: 'TV-MA', cat: 'Cartoons', genres: [16], kind: 'series' }) && !kid({ cert: 'TV-PG', genres: [16, 10751], cat: 'Cartoons', kind: 'series' })
+      && !kid({ cert: 'G', genres: [99] }) && !kid({ cat: 'Drama' }) && !kid({}), 'not suggested: teen and adult ratings, sitcom cartoons, documentaries, unknown titles');
+    const put = (url, body) => post(url, body, 'PUT');
+    const idle = async () => { let x; for (let i = 0; i < 60; i++) { x = await j('/api/downloads'); if (x.jobs.every((y) => !['queued', 'downloading'].includes(y.status))) break; await sleep(250); } return x; };
+    const kidsTv = path.join(tmp, 'kids-tv'), tvEp = path.join('Space Show', 'Season 01', 'Space Show - S01E01 - Pilot.mp4');
+    await post('/api/settings', { kidsTvDir: ` ${kidsTv} ` }, 'PUT');
+    ok((await j('/api/settings')).kidsTvDir === kidsTv, 'kids folder saved in settings');
+    mock.vod.push({ stream_id: 905, name: 'EN - Cartoon Time (2020)', container_extension: 'mp4', tmdb: '504', category_id: '10' });
+    await post('/api/refresh', {}); await j('/api/vod/items?kind=movies');
+
+    const au = await j('/api/vod/audience?kind=movies&id=905');
+    ok(au.kids && au.rating === 'G' && /family/.test(au.reason), 'audience looked up: ' + au.reason);
+    ok((await j('/api/vod/audience?kind=movies&id=nope')).error, 'unknown title reported');
+    ok((await post('/api/downloads', { type: 'movie', id: '905' })).kids === true, 'nothing chosen: the suggestion is used');
+    let k = await idle();
+    ok(k.files.some((f) => f.rel === 'Kids Movies/Cartoon Time (2020).mp4') && fs.existsSync(path.join(dlDir, 'Kids Movies', 'Cartoon Time (2020).mp4')), 'kids movie saved in Kids Movies');
+    ok((await fetch(`${base}/dl?f=${encodeURIComponent('Kids Movies/Cartoon Time (2020).mp4')}`)).status === 200, 'kids movie served');
+    const again = await post('/api/downloads', { type: 'movie', id: '905', kids: false });
+    ok(!again.kids && again.jobs[0].status === 'done' && again.jobs[0].note === 'already downloaded in Kids Movies', 'a copy in the other folder is not downloaded twice');
+
+    // a monitored show saved with the kids shows; earlier episodes in the normal folder still count
+    const before = await j('/api/shows/7');
+    ok(before.episodes['501'].status === 'downloaded', 'episode in the normal folder');
+    fs.rmSync(path.join(tvDir, tvEp));
+    const mk = await post('/api/shows', { id: '7', monitor: 'pilot', kids: true });
+    await idle();
+    ok(mk.kids && mk.queued === 1 && fs.existsSync(path.join(kidsTv, tvEp)) && !fs.existsSync(path.join(tvDir, tvEp)), 'monitored kids show saved in the kids folder');
+    let sk = await j('/api/shows/7');
+    ok(sk.episodes['501'].status === 'downloaded' && sk.episodes['501'].file.startsWith('Kids TV Shows/') && sk.episodes['502'].status === 'downloaded', 'episodes found in both folders');
+    ok((await put('/api/shows/7/kids', { on: false })).kids === false && (await post('/api/shows/check', { id: '7' })).queued === 0, 'switching kids off keeps what is there, nothing downloaded again');
+    ok((await j('/api/shows/7')).episodes['501'].status === 'downloaded', 'episode in the kids folder still recognized');
+    await j('/api/downloads/file?f=' + encodeURIComponent('Kids TV Shows/Space Show/Season 01/Space Show - S01E01 - Pilot.mp4'), { method: 'DELETE' });
+    ok(!fs.existsSync(path.join(kidsTv, 'Space Show')) && fs.existsSync(kidsTv), 'deleting prunes empty show folders, not the kids folder');
+    await j('/api/shows/7', { method: 'DELETE' });
+
+    // watchlist: suggested when added, changeable until the download starts
+    const wk = await post('/api/watchlist', { tmdbId: 504 });
+    ok(wk.kids === true, 'watchlist: kids suggested');
+    const wd = await waitStatus(504, ['done', 'failed']);
+    ok(wd.status === 'done' && fs.existsSync(path.join(dlDir, 'Kids Movies', wd.file)) && (await fetch(`${base}/dl/movie/504`)).status === 200, 'watchlist kids movie saved and served from Kids Movies');
+    ok(/already/.test((await put('/api/watchlist/504/kids', { on: false })).error), 'folder is fixed once downloaded');
+    const w5 = await post('/api/watchlist', { tmdbId: 501, kids: true });
+    ok(w5.kids && (await put('/api/watchlist/501/kids', { on: false })).kids === false, 'watchlist: your choice wins and can be changed while waiting');
+    ok((await j('/api/movies/info/501')).kids === false, 'release info carries the choice');
+    for (const id of [501, 504]) await j(`/api/watchlist/${id}?deleteFile=1`, { method: 'DELETE' });
+    mock.vod.pop();
+  }
+
   // where you left off, shared by every device
   const pg = (k, body) => j('/api/progress/' + k, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   let pp = await pg('e-501', { pos: 120, dur: 1500 });

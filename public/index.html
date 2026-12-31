@@ -297,6 +297,15 @@
       <label class="chk"><input id="sTvUnmonDel" type="checkbox"><span>Don’t download an episode again after you delete it</span></label>
       <label>Check provider for new episodes every (hours) <input id="sTvHrs" type="number" min="0.25" max="48" step="0.25"></label>
 
+      <h2>kids</h2>
+      <p class="muted">When you download or monitor something, PrimeTV checks its age rating and genres and suggests kids or not; you can always switch it. Kids titles are saved in these folders.</p>
+      <label>Kids movies folder (blank = Download folder\Kids Movies)
+        <span class="row"><input id="sKidsMovieDir"><button type="button" id="browseKidsMovies" hidden>browse…</button></span>
+      </label>
+      <label>Kids TV shows folder (blank = Download folder\Kids TV Shows)
+        <span class="row"><input id="sKidsTvDir"><button type="button" id="browseKidsTv" hidden>browse…</button></span>
+      </label>
+
       <h2>web player</h2>
       <label>Live stream quality
         <select id="sLiveQ"><option>480p</option><option>720p</option><option>1080p</option><option value="copy">Passthrough video (needs H.264 source)</option></select>
@@ -425,6 +434,7 @@
         <p id="shTagline"></p>
         <p id="shMeta" class="muted"></p>
         <div id="shActions"></div>
+        <div id="shKids"></div>
       </div>
     </div>
     <p id="shPlot"></p>

@@ -103,6 +103,7 @@ class Tmdb {
       digitalEstimate: !digital && theatrical ? theatrical + EST_DIGITAL_DAYS * DAY : null,
       physical: d && d.physical,
       certification: (d && d.certification) || '',
+      genreIds: m.genre_ids || (m.genres || []).map((g) => g.id).filter(Boolean),
     };
   }
 
