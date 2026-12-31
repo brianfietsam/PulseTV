@@ -17,6 +17,7 @@ const { Tmdb } = require('./tmdb');
 const { TvDiscover } = require('./discover');
 const { Vod, findMatch } = require('./vod');
 const { Curator, isAdultName, REGIONS, MAINSTREAM } = require('./curate');
+const { RELEASE_FILTERS, releaseAllowed } = require('./releasefilter');
 const { Browse } = require('./browse');
 const { Watchlist } = require('./watchlist');
 const { Shows, MONITOR, NEW_SEASONS } = require('./shows');
@@ -498,10 +499,18 @@ async function start({ dataDir, port, shell }) {
     const w = watchlist.get(m.id);
     res.json({ ...m, onProvider: v ? v.name : null, provider: v ? { id: v.streamId, ext: v.ext } : null, watch: w ? w.status : null });
   }));
+  const releaseFilter = () => (RELEASE_FILTERS.includes(cfg.get().releaseFilter) ? cfg.get().releaseFilter : 'studios');
   app.get('/api/movies', wrap(async (req, res) => {
     const kind = ['theaters', 'upcoming', 'streaming'].includes(req.query.list) ? req.query.list : 'upcoming';
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
-    res.json({ items: await decorate(await tmdb.list(kind), req), region: tmdb.region(), libraryLoaded: cfg.get().source.type !== 'xtream' || !!vod.cachedLibrary() });
+    const all = await tmdb.list(kind);
+    const mode = req.query.unfiltered === '1' ? 'all' : releaseFilter();
+    // A movie on the watchlist was picked by hand: it always shows.
+    const kept = await Promise.all(all.map(async (m) => mode === 'all' || !!watchlist.get(m.id)
+      || releaseAllowed(await tmdb.releaseDates(m.id).catch(() => null), mode, curator.region())));
+    const items = await decorate(all.filter((m, i) => kept[i]), req);
+    const left = await decorate(all.filter((m, i) => !kept[i]), req);   // counted after parental controls
+    res.json({ items, hidden: left.length, filter: mode, region: tmdb.region(), libraryLoaded: cfg.get().source.type !== 'xtream' || !!vod.cachedLibrary() });
   }));
   app.get('/api/movies/search', wrap(async (req, res) => {
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
@@ -618,6 +627,7 @@ async function start({ dataDir, port, shell }) {
     c.tmdbKeySet = !!c.tmdbKey; c.tmdbKey = '';
     c.parental = curator.parentalPublic(req);   // never the PIN hash
     c.vodRegion = curator.region(); c.vodMainstream = curator.mainstream();
+    c.releaseFilter = releaseFilter();
     c.vodRegions = REGIONS; c.vodMainstreams = Object.keys(MAINSTREAM);
     res.json(c);
   });
@@ -627,6 +637,7 @@ async function start({ dataDir, port, shell }) {
     delete p.parental; delete p.vodRegions; delete p.vodMainstreams;   // parental controls need the PIN: PUT /api/parental
     if (p.vodRegion !== undefined && !REGIONS.includes(p.vodRegion)) p.vodRegion = 'us';
     if (p.vodMainstream !== undefined && !(p.vodMainstream in MAINSTREAM)) p.vodMainstream = 'mainstream';
+    if (p.releaseFilter !== undefined && !RELEASE_FILTERS.includes(p.releaseFilter)) p.releaseFilter = 'studios';
     if (p.autoUpdate !== undefined) p.autoUpdate = !!p.autoUpdate;
     if (p.source && !p.source.password) delete p.source.password;      // blank = keep
     if (p.webPassword === '') delete p.webPassword;                    // blank = keep

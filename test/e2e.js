@@ -454,6 +454,20 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   const fut = up.find((m) => m.id === 501);
   ok(up.length === 1 && fut && fut.title === 'Future Film', 'coming to theaters: lists upcoming release only');
   ok(fut && !fut.digital && fut.digitalEstimate - fut.theatrical === 45 * DAY, 'unannounced streaming date gets a labelled ~45-day estimate');
+  // release filter: "Corp Sword" is a smaller US studio's movie, "Kino" is French
+  const rel = async (q = '') => { const r = await j('/api/movies?list=upcoming' + q); return [r.items.map((m) => m.id).join(), r.hidden].join('|'); };
+  ok((await j('/api/settings')).releaseFilter === 'studios' && await rel() === '501|2' && await rel('&unfiltered=1') === '501,504,505|0', 'release filter: big studios by default, says how many it hid, can show all');
+  await post('/api/settings', { releaseFilter: 'known' }, 'PUT');
+  ok(await rel() === '501,504|1', 'release filter: smaller US studios allowed, foreign still hidden');
+  await post('/api/settings', { releaseFilter: 'nonsense' }, 'PUT');
+  ok((await j('/api/settings')).releaseFilter === 'studios' && (await j('/api/movies/search?q=corp')).items.length === 1, 'release filter: bad value falls back; search is never filtered');
+  {
+    const { releaseAllowed: allow } = require('../server/releasefilter');
+    const f = (studios, x = {}) => ({ studios, cc: ['US'], lang: 'en', votes: 0, budget: 0, franchise: false, ...x });
+    ok(!allow(f(['Lionsgate', '87Eleven']), 'studios', 'us') && allow(f(['Lionsgate', '87Eleven']), 'known', 'us') && allow(f(['Lionsgate'], { franchise: true }), 'studios', 'us'), 'release filter: a smaller studio needs a franchise to count as big');
+    ok(allow(f(['Warner Bros. Pictures'], { cc: ['GB'] }), 'studios', 'us') && !allow(f(['Netflix'], { cc: ['KR'], lang: 'ko' }), 'studios', 'us') && allow(f(['Netflix'], { cc: ['KR'], lang: 'ko' }), 'studios', 'all'), 'release filter: UK-made studio movie kept, foreign-language one hidden');
+    ok(!allow(f(['Sony Pictures Classics']), 'studios', 'us') && !allow(f([]), 'known', 'us') && allow(f(['Tiny Co'], { budget: 90e6 }), 'studios', 'us') && allow(null, 'studios', 'us'), 'release filter: art-house arm is not the studio; budget counts; a failed lookup hides nothing');
+  }
   const th = (await j('/api/movies?list=theaters')).items;
   ok(th.length === 1 && th[0].id === 502 && th[0].digital > Date.now() && th[0].certification === 'PG-13', 'in theaters: has announced streaming date (US, not GB)');
   let sm;

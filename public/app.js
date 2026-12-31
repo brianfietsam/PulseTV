@@ -850,6 +850,7 @@ async function loadSettings() {
   $('#sDlDir').value = c.downloadDir; $('#sTmdb').placeholder = c.tmdbKeySet ? '(saved, leave blank to keep)' : '(not set)';
   $('#sTmdb').value = ''; $('#sClearTmdb').checked = false;
   $('#sVodRegion').value = c.vodRegion || 'us'; $('#sVodMain').value = c.vodMainstream || 'mainstream';
+  $('#sRelFilter').value = c.releaseFilter || 'studios';
   $('#sRegion').value = c.tmdbRegion || 'US'; $('#sMovieDir').value = c.movieDir || ''; $('#sMovieHrs').value = c.movieCheckHours;
   $('#sShrink').value = String(c.shrinkGB || 0);
   if (!$('#sShrink').value) { $('#sShrink').append(el('option', { value: c.shrinkGB, textContent: `Shrink to about ${c.shrinkGB} GB` })); $('#sShrink').value = String(c.shrinkGB); }
@@ -1019,7 +1020,7 @@ async function saveSettings(quiet) {
     tvDir: $('#sTvDir').value.trim(), tvSeasonFolders: $('#sTvSeasonF').checked, tvNaming: $('#sTvNaming').value,
     tvMonitor: $('#sTvMonitor').value || 'all', tvNewSeasons: $('#sTvNewSeasons').value || 'all', tvSpecials: $('#sTvSpecials').checked,
     tvUnmonitorDeleted: $('#sTvUnmonDel').checked, tvCheckHours: +$('#sTvHrs').value || 3,
-    vodRegion: $('#sVodRegion').value, vodMainstream: $('#sVodMain').value,
+    vodRegion: $('#sVodRegion').value, vodMainstream: $('#sVodMain').value, releaseFilter: $('#sRelFilter').value,
     tmdbRegion: ($('#sRegion').value.trim() || 'US').toUpperCase(), movieDir: $('#sMovieDir').value.trim(), movieCheckHours: +$('#sMovieHrs').value || 3,
     recordDir: $('#sDir').value.trim(), recordQuality: $('#sRecQ').value, liveQuality: $('#sLiveQ').value,
     padBeforeMin: +$('#sPadB').value || 0, padAfterMin: +$('#sPadA').value || 0,

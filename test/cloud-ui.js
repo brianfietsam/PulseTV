@@ -272,6 +272,21 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.fill('#moviesQ', '');
   await page.click('#mvLists [data-list="home"]');
 
+  // release lists: smaller US studios and foreign movies are left out, one tap shows them
+  await local('/api/settings', { tmdbKey: 'tmdbkey', tmdbBase: `http://127.0.0.1:${xport}/tmdb/3` });
+  await page.click('#mvLists [data-list="upcoming"]');
+  await page.waitForSelector('#movies .mv:has-text("Future Film")', { timeout: 30000 });
+  ok(/2 smaller or foreign hidden/.test(await page.textContent('#mvMsg')) && await page.locator('#movies .mv').count() === 1, 'coming to theaters: smaller and foreign movies left out');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'releases-filtered.png') });
+  await page.click('#mvAll');
+  await page.waitForSelector('#movies .mv:has-text("Corp Sword")', { timeout: 30000 });
+  ok(await page.locator('#movies .mv').count() === 3, 'coming to theaters: show all brings them back');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'releases-all.png') });
+  await page.click('#mvAll');
+  await page.waitForSelector('#movies .mv:has-text("Corp Sword")', { state: 'detached', timeout: 30000 });
+  await local('/api/settings', { tmdbKey: 'testkey', tmdbBase: `http://127.0.0.1:${xport}/tmdb` });
+  await page.click('#mvLists [data-list="home"]');
+
   ok((await local('/api/parental', { enabled: true, newPin: '2468', level: 'little' })).enabled, 'parental controls turned on (little kids)');
   await page.reload();
   await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });

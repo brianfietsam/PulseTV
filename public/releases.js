@@ -2,7 +2,7 @@
 /* PrimeTV movies view: the provider library (vod.js) beside release-date lists and the auto-download watchlist.
    Loaded after app.js and vod.js and shares their helpers ($, el, api, view, setView, openStage, openLib...). */
 
-let mvList = 'upcoming', mvSearch = '', mvPoll = null;
+let mvList = 'upcoming', mvSearch = '', mvPoll = null, mvAll = false;   // mvAll: show what the release filter leaves out, until the tab changes
 const DAYMS = 86400000;
 const fmtDay = (ms) => {
   const d = new Date(ms), sameYear = d.getUTCFullYear() === new Date().getFullYear();
@@ -120,11 +120,13 @@ async function loadMovies() {
   $('#wBar').hidden = true;
   $('#mvMsg').textContent = 'Loading…';
   try {
-    const r = mvSearch ? await api('/api/movies/search?q=' + encodeURIComponent(mvSearch)) : await api('/api/movies?list=' + mvList);
+    const r = mvSearch ? await api('/api/movies/search?q=' + encodeURIComponent(mvSearch)) : await api('/api/movies?list=' + mvList + (mvAll ? '&unfiltered=1' : ''));
     if (r.needsKey) { $('#mvMsg').textContent = ''; $('#movies').replaceChildren(needsKeyMsg()); return; }
-    const label = mvSearch ? `Results for “${mvSearch}”` : { upcoming: 'Major movies coming to theaters, by release date', theaters: 'Now playing in theaters', streaming: 'Recent and upcoming streaming (digital) releases' }[mvList];
+    const label = mvSearch ? `Results for “${mvSearch}”` : { upcoming: 'Movies coming to theaters, by release date', theaters: 'Now playing in theaters', streaming: 'Recent and upcoming streaming (digital) releases' }[mvList];
     $('#mvMsg').textContent = `${label} · ${r.items.length} movie${r.items.length === 1 ? "" : "s"}${r.region ? ' · ' + r.region + ' dates' : ''}${r.libraryLoaded === false ? ' · checking your provider’s library…' : ''}`;
     $('#movies').replaceChildren(r.items.length ? el('div', { className: 'mgrid' }, ...r.items.map(movieCard)) : el('p', { className: 'muted', textContent: 'No movies found.' }));
+    if (!mvSearch && (r.hidden || mvAll)) $('#mvMsg').append(' · ', mvAll ? 'showing everything ' : `${r.hidden} smaller or foreign hidden `,
+      el('button', { type: 'button', id: 'mvAll', textContent: mvAll ? 'hide smaller and foreign' : 'show all', onclick: () => { mvAll = !mvAll; loadMovies(); } }));
     // First load warms the provider library in the background; refresh once so the "On your provider" badges appear.
     if (r.libraryLoaded === false && !mvSearch) mvPoll = setTimeout(() => releasesShown() && loadMovies(), 8000);
   } catch (e) { $('#mvMsg').textContent = ''; $('#movies').replaceChildren(el('p', { className: 'err', textContent: e.message })); }
@@ -207,7 +209,7 @@ function openMovies() {
 }
 $('#mvLists').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  mvTab = b.dataset.list; mvSearch = ''; $('#mvq').value = '';
+  mvTab = b.dataset.list; mvSearch = ''; mvAll = false; $('#mvq').value = '';
   prefs.set('movies.tab2', mvTab);
   $('#movies').replaceChildren(); $('#mvMsg').textContent = '';
   openMovies();
