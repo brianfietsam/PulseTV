@@ -468,6 +468,9 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
     const f = (studios, x = {}) => ({ studios, cc: ['US'], lang: 'en', votes: 0, budget: 0, franchise: false, ...x });
     ok(!allow(f(['Lionsgate', '87Eleven']), 'studios', 'us') && allow(f(['Lionsgate', '87Eleven']), 'known', 'us') && allow(f(['Lionsgate'], { franchise: true }), 'studios', 'us'), 'release filter: a smaller studio needs a franchise to count as big');
     ok(allow(f(['Warner Bros. Pictures'], { cc: ['GB'] }), 'studios', 'us') && !allow(f(['Netflix'], { cc: ['KR'], lang: 'ko' }), 'studios', 'us') && allow(f(['Netflix'], { cc: ['KR'], lang: 'ko' }), 'studios', 'all'), 'release filter: UK-made studio movie kept, foreign-language one hidden');
+    // the real December 2026 data these rules were tuned on
+    ok(!allow(f(['87Eleven', 'Lionsgate', 'True North']), 'studios', 'us') && allow(f(['Blinding Edge Pictures']), 'studios', 'us') && allow(f(['Rovio Animation'], { cc: ['FI', 'US'], franchise: true, budget: 63e6 }), 'studios', 'us')
+      && !allow(f(['Jagged Edge Productions'], { cc: ['GB'], franchise: true }), 'studios', 'us') && !allow(f(['Marflix Pictures'], { cc: ['IN'], lang: 'hi', franchise: true, budget: 47e6 }), 'studios', 'us'), 'release filter: Karōshi hidden, Remain and Angry Birds kept, cheap or foreign sequels hidden');
     ok(!allow(f(['Sony Pictures Classics']), 'studios', 'us') && !allow(f([]), 'known', 'us') && allow(f(['Tiny Co'], { budget: 90e6 }), 'studios', 'us') && allow(null, 'studios', 'us'), 'release filter: art-house arm is not the studio; budget counts; a failed lookup hides nothing');
   }
   const th = (await j('/api/movies?list=theaters')).items;
