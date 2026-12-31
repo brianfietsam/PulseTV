@@ -41,8 +41,6 @@ $('#tvLists').onclick = (e) => {
 TV.tab = ['library', 'mine', 'discover'].includes(prefs.get('tvTab2', 'home')) ? prefs.get('tvTab2') : 'home';
 
 /* ---------- discover: what is hot right now, among the shows your provider has ---------- */
-TV.dcFilter = prefs.get('dc.filter', 'all');
-TV.dcTok = 0;
 const DC_LABEL = { all: 'Trending, popular, airing and new shows', trending: 'Trending on TMDB this week', airing: 'Airing now: episodes this week',
   recent: 'New episodes in the last 30 days', new: 'Series that premiered in the last 6 months', popular: 'Most popular shows right now' };
 const shortDay = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -72,36 +70,51 @@ function seasonAired(eps) {
 }
 const epLine = (e) => (e ? `S${e.season}E${e.num} ${epWhen(e.date)}` : '');
 
-async function loadDiscover() {
-  const tok = ++TV.dcTok;
-  TV.dcStale = false;
-  document.querySelectorAll('#dcFilters button').forEach((b) => b.classList.toggle('on', b.dataset.f === TV.dcFilter));
-  $('#dcSort').value = prefs.get('dc.sort', 'popularity');
-  $('#dcNote').textContent = 'Checking what’s popular and on air, and matching it to your provider… (the first time takes a little while)';
+// The Discover tab of both pages: what differs between tv shows and movies.
+const DISC = {
+  series: { ids: 'dc', pref: 'dc', word: 'shows', label: DC_LABEL, card: (s) => discoverCard(s), anywhere: [] },
+  movies: { ids: 'md', pref: 'md', word: 'movies', card: (m) => discoverMovieCard(m), anywhere: ['theaters', 'streaming', 'soon'],   // also lists movies the provider lacks
+    label: { all: 'Trending, popular and new movies', trending: 'Trending on TMDB this week', popular: 'Most popular movies right now', new: 'Released in the last 12 months',
+      theaters: 'Now playing in theaters', streaming: 'Recent and upcoming streaming releases', soon: 'Major movies coming to theaters' } },
+};
+for (const k of ['series', 'movies']) Object.assign(DISC[k], { filter: prefs.get(DISC[k].pref + '.filter', 'all'), tok: 0 });
+
+async function loadDiscover(kind = 'series') {
+  const D = DISC[kind], tok = ++D.tok, $d = (x) => $('#' + D.ids + x);
+  if (!D.label[D.filter]) D.filter = 'all';
+  document.querySelectorAll(`#${D.ids}Filters button`).forEach((b) => b.classList.toggle('on', b.dataset.f === D.filter));
+  $d('Sort').value = prefs.get(D.pref + '.sort', 'popularity');
+  $d('Note').textContent = 'Checking what’s popular right now and matching it to your provider… (the first time takes a little while)';
   let r;
-  try { r = await api(`/api/vod/discover?filter=${TV.dcFilter}&sort=${$('#dcSort').value}`); }
-  catch (e) { if (tok === TV.dcTok) { $('#dcNote').textContent = ''; $('#dcGrid').replaceChildren(el('p', { className: 'err', textContent: e.message })); } return; }
-  if (tok !== TV.dcTok) return;
+  try {
+    r = await api(`/api/vod/discover?kind=${kind}&filter=${D.filter}&sort=${$d('Sort').value}`);
+    if (kind === 'movies' && !r.needsKey && r.kind !== 'movies') throw new Error('Discover for movies needs the latest PrimeTV Server. It updates itself when nobody is watching.');
+  } catch (e) { if (tok === D.tok) { $d('Note').textContent = ''; $d('Grid').replaceChildren(el('p', { className: 'err', textContent: e.message })); } return; }
+  if (tok !== D.tok) return;
   if (r.needsKey) {
-    $('#dcNote').textContent = '';
-    $('#dcGrid').replaceChildren(el('div', { className: 'panel' }, el('b', { textContent: 'Connect TMDB to discover shows' }),
-      el('div', { className: 'muted', textContent: 'Discovery uses TMDB’s popularity and air dates. Create a free account at themoviedb.org, copy the API key and paste it under Settings → movies & tv shows.' }),
+    $d('Note').textContent = '';
+    $d('Grid').replaceChildren(el('div', { className: 'panel' }, el('b', { textContent: `Connect TMDB to discover ${D.word}` }),
+      el('div', { className: 'muted', textContent: 'Discovery uses TMDB’s popularity and release dates. Create a free account at themoviedb.org, copy the API key and paste it under Settings → movies & tv shows.' }),
       el('button', { type: 'button', textContent: 'Open Settings', onclick: () => setView('settings') })));
     return;
   }
-  document.querySelectorAll('#dcFilters button').forEach((b) => {
+  document.querySelectorAll(`#${D.ids}Filters button`).forEach((b) => {
     const n = r.counts[b.dataset.f];
     b.textContent = b.textContent.replace(/ \(\d+\)$/, '') + (n != null ? ` (${n})` : '');
   });
-  $('#dcNote').textContent = `${DC_LABEL[r.filter]} · ${r.items.length} on your provider · from ${r.checked} shows TMDB lists right now`;
-  $('#dcGrid').replaceChildren(...(r.items.length ? r.items.map(discoverCard)
+  const have = r.items.filter((x) => x.provider).length;
+  $d('Note').textContent = D.anywhere.includes(r.filter) ? `${D.label[r.filter]} · ${r.items.length} movies, ${have} on your provider`
+    : `${D.label[r.filter]} · ${r.items.length} on your provider · from ${r.checked} ${D.word} TMDB lists right now`;
+  $d('Grid').replaceChildren(...(r.items.length ? r.items.map(D.card)
     : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'nothing here right now' }),
-      el('p', { textContent: 'None of these shows are on your provider (or they are in categories you hid).' }))]));
+      el('p', { textContent: `None of these ${D.word} are on your provider (or they are in categories you hid).` }))]));
 }
 
+const posterBox = (name, src) => el('div', { className: 'po' }, el('span', { textContent: name }),
+  src ? el('img', { src, loading: 'lazy', alt: '', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }) : null);
+
 function discoverCard(s) {
-  const po = el('div', { className: 'po' }, el('span', { textContent: s.name }));
-  if (s.poster) po.append(el('img', { src: s.poster, loading: 'lazy', alt: '', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }));
+  const po = posterBox(s.name, s.poster);
   if (s.trending) po.append(el('b', { className: 'rank', textContent: '#' + s.trending }));
   const tags = [];
   if (s.trending) tags.push(['🔥 trending', 'hot']);
@@ -126,13 +139,16 @@ function openDiscovered(s) {
     ['On your provider', `${s.provider.name} (${s.provider.cat})`],
   ] }, [s.year || '', s.rating ? '★ ' + s.rating.toFixed(1) : '', s.genres]);
 }
-$('#dcFilters').onclick = (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  TV.dcFilter = b.dataset.f; prefs.set('dc.filter', TV.dcFilter);
-  loadDiscover();
-};
-$('#dcSort').onchange = () => { prefs.set('dc.sort', $('#dcSort').value); loadDiscover(); };
+for (const kind of ['series', 'movies']) {
+  const D = DISC[kind];
+  $(`#${D.ids}Filters`).onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    D.filter = b.dataset.f; prefs.set(D.pref + '.filter', D.filter);
+    loadDiscover(kind);
+  };
+  $(`#${D.ids}Sort`).onchange = () => { prefs.set(D.pref + '.sort', $(`#${D.ids}Sort`).value); loadDiscover(kind); };
+}
 
 async function countShows() {
   try { const r = await api('/api/shows'); $('#tvCount').textContent = r.items.length ? `(${r.items.length})` : ''; TV.opts = r.options; } catch { /* signed out */ }

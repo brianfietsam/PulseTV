@@ -157,7 +157,7 @@ function hashPin(pin, salt) { return crypto.scryptSync(String(pin), salt, 32).to
 class Curator {
   constructor({ cfg, meta }) {
     this.cfg = cfg; this.meta = meta;
-    this.catCache = new Map();
+    this.catCache = new Map(); this.adultCache = new Map();
     this.fails = { n: 0, until: 0 };
   }
 
@@ -239,6 +239,14 @@ class Curator {
     return r;
   }
 
+  // In a category the provider marks as adult ("18+ | ..."). These can outnumber the real movies, are unknown to TMDB
+  // and share titles with well-known films, so they only appear when that category is picked by name.
+  isAdult(item) {
+    let a = this.adultCache.get(item.cat);
+    if (a === undefined) { if (this.adultCache.size > 20000) this.adultCache.clear(); this.adultCache.set(item.cat, a = isAdultName(item.cat)); }
+    return a;
+  }
+
   // Is a whole category shown? Region and (when locked) adult categories.
   catAllowed(name, locked) {
     if (locked && isAdultName(name)) return false;
@@ -255,12 +263,14 @@ class Curator {
 
   // One provider title: 'ok' | 'no' | 'pending' (TMDB facts still being looked up).
   // m: TMDB facts (object), null (TMDB does not know it) or undefined (not looked up yet).
+  // picked: the user chose this title's category from the list.
   // search: the user typed this title's name. The mainstream filter and TMDB's countries only shape what is
   // offered while browsing, so they never hide a title found by name (a TMDB search can also pick another
   // country's show of the same name, e.g. the Australian "60 Minutes"). Hidden and foreign-named categories,
   // foreign title tags and parental controls still apply.
-  verdict(kind, item, locked, m = this.meta.get(kind, item), { search = false } = {}) {
+  verdict(kind, item, locked, m = this.meta.get(kind, item), { search = false, picked = false } = {}) {
     if (!this.prefilter(item, locked)) return 'no';
+    if (this.isAdult(item)) return picked ? 'ok' : 'no';   // locked devices never get this far
     const region = search ? 'all' : this.region();
     const tmdb = this.meta.enabled();
     const votes = tmdb && !search ? minVotes(this.mainstream(), kind) : 0;

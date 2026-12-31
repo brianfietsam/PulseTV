@@ -68,10 +68,8 @@
     <div class="chips" id="mvLists" role="group" aria-label="Movie lists">
       <button type="button" data-list="home" class="on">Home</button>
       <button type="button" data-list="library">Browse all</button>
-      <button type="button" data-list="upcoming">Coming to theaters</button>
-      <button type="button" data-list="theaters">In theaters</button>
-      <button type="button" data-list="streaming">Streaming soon</button>
-      <button type="button" data-list="watchlist">My watchlist <span id="wCount"></span></button>
+      <button type="button" data-list="discover">Discover</button>
+      <button type="button" data-list="mine">My movies <span id="wCount"></span></button>
     </div>
     <div id="mvHome" class="home" hidden></div>
     <div id="mvLibrary" hidden>
@@ -86,17 +84,33 @@
     <div id="moviesGrid" class="grid"></div>
     <button type="button" id="moviesMore" hidden>show more</button>
     </div>
-    <div id="mvReleases" hidden>
+    <div id="mvDiscover" hidden>
+      <div class="chips" id="mdFilters" role="group" aria-label="Discover filters">
+        <button type="button" data-f="all" class="on">Everything hot</button>
+        <button type="button" data-f="trending">Trending this week</button>
+        <button type="button" data-f="popular">Most popular</button>
+        <button type="button" data-f="new">New movies</button>
+        <button type="button" data-f="theaters">In theaters</button>
+        <button type="button" data-f="streaming">Streaming soon</button>
+        <button type="button" data-f="soon">Coming to theaters</button>
+      </div>
       <div class="libtools">
-        <input id="mvq" type="search" placeholder="search any movie to add to your watchlist" aria-label="Search all movies">
+        <select id="mdSort" aria-label="Sort by"><option value="popularity">most popular</option><option value="trending">trending rank</option><option value="release">newest release</option><option value="soonest">earliest release</option><option value="rating">rating</option><option value="added">recently added on provider</option></select>
       </div>
-      <div id="wBar" class="item" hidden>
-        <div class="t"><b>Auto-download</b><div id="wInfo" class="muted"></div></div>
-        <button type="button" id="wCheck">Check provider now</button>
+      <p id="mdNote" class="muted"></p>
+      <div id="mdGrid" class="grid"></div>
+      <p class="muted tmdbnote">Popularity, release dates and posters from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming dates marked “est.” are estimates (about 45 days after theaters) until the studio announces one.</p>
+    </div>
+    <div id="mvMine" hidden>
+      <div class="item">
+        <div class="t"><b>Monitored movies</b><div id="wInfo" class="muted"></div></div>
+        <button type="button" id="wCheck">check provider now</button>
       </div>
-      <div id="mvMsg" class="muted"></div>
+      <div class="libtools">
+        <input id="mvq" type="search" placeholder="find any movie to monitor" aria-label="Find any movie to monitor">
+      </div>
+      <p id="mvMsg" class="muted"></p>
       <div id="movies"></div>
-      <p class="muted tmdbnote">Movie data and posters from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming dates marked “est.” are estimates (about 45 days after theaters) until the studio announces one.</p>
     </div>
   </section>
 

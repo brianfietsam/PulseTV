@@ -227,7 +227,46 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.waitForSelector('#sheet:not([hidden])');
   await page.waitForFunction(() => /very big film/.test(document.querySelector('#shPlot').textContent));
   ok(true, 'a poster opens the movie info panel');
+  await page.waitForSelector('#shActions button:has-text("mark watched")');
+  await page.click('#shActions button:has-text("mark watched")');
+  await page.waitForSelector('#shActions button:has-text("watch again")');
+  ok(await page.isVisible('#shActions button:has-text("✓ watched")') && await page.isVisible('#shActions button:has-text("⬇ download")'), 'movie panel: watched mark and download, like an episode');
+  await page.click('#shActions button:has-text("✓ watched")');
+  await page.waitForSelector('#shActions button:has-text("watch now")');
   await page.click('#shClose');
+
+  // ---- movies has the tv shows page's tabs: discover and my movies ----
+  const tabs = (sel) => page.$$eval(sel + ' button', (bs) => bs.map((b) => b.textContent.replace(/\(.*/, '').trim()));
+  ok((await tabs('#mvLists')).join() === 'Home,Browse all,Discover,My movies' && (await tabs('#tvLists')).join() === 'Home,Browse all,Discover,My shows', 'movies and tv shows have the same tabs');
+  await page.click('#mvLists [data-list="discover"]');
+  await page.waitForSelector('#mdGrid .card', { timeout: 30000 });
+  ok(/Big Blockbuster/.test(await page.textContent('#mdGrid')) && !/Not On Provider/.test(await page.textContent('#mdGrid')), 'movies discover: only what the provider has');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'movies-discover.png') });
+  await page.click('#mdGrid .card:has-text("Big Blockbuster")');
+  await page.waitForFunction(() => /Popularity/.test(document.querySelector('#shFacts').textContent) && /very big film/.test(document.querySelector('#shPlot').textContent));
+  ok(await page.isVisible('#shActions button:has-text("watch now")'), 'movies discover: a card opens the full movie panel');
+  await page.click('#shClose');
+  await page.click('#mdFilters [data-f="theaters"]');
+  await page.waitForSelector('#mdGrid .card:has-text("Not On Provider")', { timeout: 30000 });
+  ok(/not on your provider yet/.test(await page.textContent('#mdGrid .card:has-text("Not On Provider")')), 'in theaters also lists movies the provider lacks, marked');
+  await page.click('#mdGrid .card:has-text("Not On Provider")');
+  await page.waitForSelector('#shActions button:has-text("monitor")');
+  await page.click('#shActions button:has-text("monitor")');
+  await page.waitForSelector('#shActions button.on', { timeout: 30000 });
+  await page.click('#shClose');
+  await page.click('#mvLists [data-list="mine"]');
+  await page.waitForSelector('#movies .show-row:has-text("Not On Provider")', { timeout: 30000 });
+  ok(/\(1\)/.test(await page.textContent('#wCount')) && /not on your provider yet/.test(await page.textContent('#movies')), 'my movies lists the monitored movie and its state');
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'my-movies.png') });
+  await page.setViewportSize({ width: 390, height: 780 });
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'phone: my movies fits the width');
+  if (process.env.SHOT_DIR) { await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'my-movies-phone.png') }); await page.click('#mvLists [data-list="discover"]'); await page.waitForSelector('#mdGrid .card'); await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'movies-discover-phone.png') }); await page.click('#mvLists [data-list="mine"]'); await page.waitForSelector('#movies .show-row'); }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  page.once('dialog', (d) => d.accept());
+  await page.click('#movies .show-row button:has-text("remove")');
+  await page.waitForSelector('#movies .empty', { timeout: 30000 });
+  ok(true, 'my movies: a monitored movie can be removed');
+
   await page.click('#pivot [data-view="shows"]');
   await page.click('#tvLists [data-list="home"]');
   await page.waitForSelector('#tvHome .hrow .card', { timeout: 30000 });
@@ -318,6 +357,8 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   }
   await local('/api/vod/categories/hidden', { kind: 'movies', hidden: [] });
   await page.fill('#moviesQ', '');
+  await page.waitForSelector('#moviesGrid .card:has-text("Big Blockbuster")', { timeout: 30000 });
+  ok(await page.evaluate(async () => { const c = document.querySelector('#moviesGrid .card'); c.focus(); await loadLib('movies', false, true); return c.isConnected && document.activeElement === c; }), 'browse all: refreshing in place keeps the posters and the focus');
   await page.click('#mvLists [data-list="home"]');
 
   ok((await local('/api/parental', { enabled: true, newPin: '2468', level: 'little' })).enabled, 'parental controls turned on (little kids)');

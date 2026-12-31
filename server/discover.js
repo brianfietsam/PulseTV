@@ -4,7 +4,7 @@
 // and only the matches get a details lookup (latest / next episode), cached on disk.
 const fs = require('fs');
 const path = require('path');
-const { parseVodName, norm } = require('./vod');
+const { parseVodName, norm, bestCopy } = require('./vod');
 
 const DAY = 86400000;
 const LIST_TTL = 6 * 3600 * 1000;
@@ -99,7 +99,8 @@ class TvDiscover {
     return { byTmdb, byTitle };
   }
 
-  _match(show, idx) {
+  // pick: which of several copies (languages, 4K...); by default the one the provider updated most recently.
+  _match(show, idx, pick = (c) => c.reduce((a, b) => (b.added > a.added ? b : a))) {
     let c = idx.byTmdb.get(String(show.id)) || [];
     if (!c.length) {
       const y = yearOf(show.first);
@@ -107,8 +108,7 @@ class TvDiscover {
         for (const it of idx.byTitle.get(t) || []) if (!y || !it.year || Math.abs(it.year - y) <= 1) c.push(it);
       }
     }
-    // Several copies (languages, 4K...): the one the provider updated most recently.
-    return c.length ? c.reduce((a, b) => (b.added > a.added ? b : a)) : null;
+    return c.length ? pick(c) : null;
   }
 
   async _detail(id) {
@@ -193,4 +193,122 @@ class TvDiscover {
   }
 }
 
-module.exports = { TvDiscover };
+const MOVIE_FILTERS = ['all', 'trending', 'popular', 'new', 'theaters', 'streaming', 'soon'];
+const RELEASE_LISTS = { theaters: 'theaters', streaming: 'streaming', soon: 'upcoming' };   // filter -> server/tmdb.js list
+const NEW_MOVIE_DAYS = 365;
+const FAR = 8.64e15;
+const MOVIE_SORTS = {
+  popularity: SORTS.popularity, trending: SORTS.trending, rating: SORTS.rating,
+  release: (a, b) => (b.release || 0) - (a.release || 0) || b.popularity - a.popularity,
+  soonest: (a, b) => (a.release || FAR) - (b.release || FAR) || b.popularity - a.popularity,
+  added: (a, b) => (b.provider ? b.provider.added : 0) - (a.provider ? a.provider.added : 0) || b.popularity - a.popularity,
+};
+
+// The movies counterpart. Trending, popular and new list what the provider carries, like the shows do; in theaters,
+// streaming and coming soon also list movies it does not have yet, so they can be put on the watchlist.
+class MovieDiscover extends TvDiscover {
+  constructor({ tmdb, vod, watchlist, dataDir }) {
+    super({ tmdb, vod, dataDir });
+    this.watchlist = watchlist;
+  }
+
+  async _candidates() {
+    if (this.cand && Date.now() - this.cand.at < LIST_TTL) return this.cand;
+    if (!this.loading) {
+      this.loading = (async () => {
+        const now = Date.now();
+        const lists = [
+          ['trending', this._pages('/trending/movie/week', {})],
+          ['popular', this._pages('/movie/popular', { region: 'US' })],
+          ['new', this._pages('/discover/movie', { sort_by: 'popularity.desc', include_adult: 'false', 'vote_count.gte': '50',
+            'primary_release_date.gte': ymd(now - NEW_MOVIE_DAYS * DAY), 'primary_release_date.lte': ymd(now) })],
+          ...Object.entries(RELEASE_LISTS).map(([tag, list]) => [tag, this.tmdb.list(list)]),
+        ];
+        const got = await Promise.allSettled(lists.map((l) => l[1]));
+        if (got.every((g) => g.status === 'rejected')) throw got[0].reason;
+        const movies = new Map();
+        got.forEach((g, li) => {
+          if (g.status !== 'fulfilled') return;
+          const tag = lists[li][0], shaped = tag in RELEASE_LISTS;
+          g.value.forEach((m, i) => {
+            if (!m || !m.id || !m.title || m.adult) return;
+            let x = movies.get(m.id);
+            if (!x) movies.set(m.id, x = { id: m.id, popularity: 0, tags: {} });
+            if (shaped) {
+              Object.assign(x, { name: m.title, original: m.originalTitle || '', first: m.theatrical ? ymd(m.theatrical) : m.year ? String(m.year) : '', poster: m.poster, overview: m.overview,
+                rating: m.rating, theatrical: m.theatrical, digital: m.digital, digitalEstimate: m.digitalEstimate, cert: m.certification });
+            } else if (!x.name) {
+              Object.assign(x, { name: m.title, original: m.original_title || '', first: m.release_date || '', poster: img(m.poster_path), overview: m.overview || '',
+                rating: m.vote_count >= 20 ? m.vote_average : null });
+            }
+            x.popularity = Math.max(x.popularity, m.popularity || 0);
+            if (!x.tags[tag]) x.tags[tag] = i + 1;
+          });
+        });
+        const cand = { at: now, shows: [...movies.values()] };
+        // A list that failed is tried again on the next look instead of staying empty for hours.
+        return got.every((g) => g.status === 'fulfilled') ? (this.cand = cand) : cand;
+      })().finally(() => { this.loading = null; });
+    }
+    return this.loading;
+  }
+
+  // The catalogue is large (hundreds of thousands of titles): index it once per provider refresh and filter setting.
+  _movieIndex(lib, locked) {
+    const hidden = this.vod.hidden('movies'), C = this.vod.curator;
+    const sig = [lib.at, locked, C.region(), ...hidden].join('\u0001');
+    if (!this.idx || this.idx.sig !== sig) {
+      const usable = lib.items.filter((it) => !C.isAdult(it) && !parseVodName(it.name).lowQuality);
+      this.idx = { sig, ...this._index(usable, hidden, locked) };
+    }
+    return this.idx;
+  }
+
+  invalidate() { super.invalidate(); this.idx = null; }
+
+  async list({ filter, sort, locked = false } = {}) {
+    filter = MOVIE_FILTERS.includes(filter) ? filter : 'all';
+    const cmp = MOVIE_SORTS[sort] || MOVIE_SORTS.popularity;
+    const [cand, lib] = await Promise.all([this._candidates(), this.vod.ensure('movies')]);
+    const idx = this._movieIndex(lib, locked);
+    const meta = this.vod.meta, C = this.vod.curator, now = Date.now();
+
+    const seen = new Set();
+    const found = [...cand.shows].sort((a, b) => b.popularity - a.popularity).map((s) => {
+      let p = this._match(s, idx, bestCopy);
+      if (p && seen.has(p.id)) p = null; else if (p) seen.add(p.id);
+      return { s, p };
+    });
+    // Region, mainstream and parental filters need TMDB's countries, votes and US rating for each match.
+    const have = found.filter((x) => x.p);
+    have.forEach(({ s, p }) => { if (!p.tmdb || String(p.tmdb) === String(s.id)) meta.link('movies', p, s.id); });
+    let n = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => { while (n < have.length) { const { s } = have[n++]; await meta.details('movies', s.id).catch(() => null); } }));
+
+    const all = found.map(({ s, p }) => {
+      const release = s.theatrical || dateOf(s.first);
+      const listed = Object.keys(RELEASE_LISTS).some((t) => s.tags[t]);
+      const w = this.watchlist.get(s.id);
+      return {
+        ok: !!p && C.verdict('movies', p, locked) === 'ok',
+        // Too new for the vote counts the mainstream filter reads, so release lists only answer to parental controls.
+        listed: listed && (p ? !locked || C.verdict('movies', p, true) === 'ok' : C.certAllowed(s.cert, locked)),
+        tmdbId: s.id, name: s.name, year: yearOf(s.first) || (p && p.year) || 0, poster: s.poster || (p && p.logo) || '', overview: s.overview,
+        popularity: Math.round(s.popularity), rating: s.rating, release, theatrical: s.theatrical || null, digital: s.digital || null, digitalEstimate: s.digitalEstimate || null,
+        cert: s.cert || '', trending: s.tags.trending || null, popularRank: s.tags.popular || null,
+        theaters: !!s.tags.theaters, streaming: !!s.tags.streaming, soon: !!s.tags.soon,
+        isNew: !!s.tags.new || !!(release && release <= now && now - release < NEW_MOVIE_DAYS * DAY), watch: w ? w.status : null, kids: !!(w && w.kids),
+        provider: p ? { id: p.id, name: p.name, logo: p.logo, cat: p.cat, year: p.year, ext: p.ext, added: p.added > 1e12 ? p.added : p.added * 1000 } : null,
+      };
+    });
+    const keep = {
+      all: (x) => x.ok, trending: (x) => x.ok && !!x.trending, popular: (x) => x.ok && !!x.popularRank, new: (x) => x.ok && x.isNew,
+      theaters: (x) => x.listed && x.theaters, streaming: (x) => x.listed && x.streaming, soon: (x) => x.listed && x.soon,
+    };
+    const counts = Object.fromEntries(MOVIE_FILTERS.map((f) => [f, all.filter(keep[f]).length]));
+    const items = all.filter(keep[filter]).sort(cmp).map(({ ok, listed: _, ...x }) => x);
+    return { kind: 'movies', items, counts, filter, region: this.tmdb.region(), updated: cand.at, checked: cand.shows.length };
+  }
+}
+
+module.exports = { TvDiscover, MovieDiscover };
