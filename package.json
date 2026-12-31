@@ -1,13 +1,13 @@
 {
   "name": "primetv",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "description": "PrimeTV Server - records and serves your IPTV, controlled from the PrimeTV web app",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
     "serve": "node server/standalone.js",
     "mock": "node test/mock-xtream.js",
-    "test": "node test/e2e.js && node test/remote.js && node test/rename.js",
+    "test": "node test/movies.js && node test/e2e.js && node test/remote.js && node test/rename.js",
     "build:web": "node scripts/build-web.js",
     "predist": "node scripts/build-info.js",
     "dist": "node scripts/dist.js --win --publish never",

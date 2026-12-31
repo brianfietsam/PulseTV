@@ -1,6 +1,7 @@
 'use strict';
 // Xtream VOD: movie + TV-series catalogs, series episode lists, stream URLs, TMDB facts (box office, votes, countries,
 // US rating) used by the region / mainstream / parental filters (server/curate.js), and matching the movie library against TMDB movies for the release lists and watchlist.
+const { audienceOf } = require('./audience');
 const fs = require('fs');
 const path = require('path');
 
@@ -82,6 +83,26 @@ function findMatch(movie, vodItems) {
   return best;
 }
 
+// Of several provider copies of one title: not a huge 4K file (1080p plays more widely) or an alternate cut
+// when the regular one is there, then the newest.
+function bestCopy(items) {
+  for (const odd of [(it) => /\b(4k|uhd|2160p)\b/i.test(it.name), isAltCut]) {
+    const plain = items.filter((it) => !odd(it));
+    if (plain.length) items = plain;
+  }
+  return items.length ? items.reduce((a, b) => (b.added > a.added ? b : a)) : null;
+}
+const isAltCut = (it) => /\balt(?:ernat(?:e|ive))?\s+cuts?\b/i.test(it.cat || '');
+
+// A sorted list with one entry per movie (by TMDB id), in the place its best copy has.
+function onePerMovie(list) {
+  const by = new Map();
+  for (const it of list) if (it.tmdb) { const a = by.get(it.tmdb); if (a) a.push(it); else by.set(it.tmdb, [it]); }
+  const drop = new Set();
+  for (const copies of by.values()) if (copies.length > 1) { const best = bestCopy(copies); copies.forEach((it) => it !== best && drop.add(it)); }
+  return drop.size ? list.filter((it) => !drop.has(it)) : list;
+}
+
 const META_TTL = 30 * 86400 * 1000;   // TMDB facts (votes, countries, rating) are re-read after a month
 
 // TMDB facts for provider titles: box office, how well known (votes), where from (countries, language) and the US rating.
@@ -94,6 +115,8 @@ class Meta {
     this.file = path.join(dataDir, 'tmdb-meta.json');
     this.ids = {}; this.info = {};
     try { const c = JSON.parse(fs.readFileSync(this.file, 'utf8')); this.ids = c.ids || {}; this.info = c.info || {}; } catch { /* first run */ }
+    // "TMDB does not know it" answers past their week are asked again anyway; dropping them keeps the file small.
+    for (const [k, r] of Object.entries(this.ids)) if (!r || (!r.t && !this._idFresh(r))) delete this.ids[k];
     this.queue = []; this.queued = new Set(); this.running = 0; this.saveT = null;
     this.inflight = new Map();
     this.stats = { done: 0, failed: 0, lastError: '' };
@@ -108,16 +131,20 @@ class Meta {
   _infoFresh(i, type) { return i && Date.now() - i.at < META_TTL && (type !== 'tv' || i.net !== undefined); }
 
   // TMDB facts for a provider title: an object, null (TMDB does not know it) or undefined (not looked up yet).
+  // Facts older than a month are still used while newer ones are fetched, so a page never empties to re-check itself.
   get(kind, item) {
     const r = this.ids[Meta.key(kind, item.id)];
-    if (!this._idFresh(r)) return undefined;
-    if (!r.t) return null;
+    if (!r) return undefined;
+    if (!r.t) return this._idFresh(r) ? null : undefined;
     const i = this.info[Meta.type(kind) + ':' + r.t];
-    return this._infoFresh(i, Meta.type(kind)) ? i : undefined;
+    return i && (kind !== 'series' || i.net !== undefined) ? i : undefined;
   }
-  byTmdb(kind, tid) { const i = this.info[Meta.type(kind) + ':' + tid]; return this._infoFresh(i, Meta.type(kind)) ? i : undefined; }
   gross(item) { const m = this.get('movies', item); return m && m.rev > 0 ? m.rev : null; }
   known(kind, item) { return this.get(kind, item) !== undefined; }
+  fresh(kind, item) {
+    const r = this.ids[Meta.key(kind, item.id)], type = Meta.type(kind);
+    return !!this._idFresh(r) && (!r.t || !!this._infoFresh(this.info[type + ':' + r.t], type));
+  }
   pending() { return this.queue.length + this.running; }
   unknown(kind, items) { let n = 0; for (const it of items) if (!this.known(kind, it)) n++; return n; }
 
@@ -132,7 +159,7 @@ class Meta {
   // Whatever the user is looking at goes to the front of the line; older, bigger requests wait behind it.
   enqueue(kind, items) {
     if (!this.enabled()) return;
-    const fresh = items.filter((it) => !this.known(kind, it) && !this.queued.has(Meta.key(kind, it.id))).map((it) => ({ kind, it }));
+    const fresh = items.filter((it) => !this.fresh(kind, it) && !this.queued.has(Meta.key(kind, it.id))).map((it) => ({ kind, it }));
     const keys = new Set(fresh.map((x) => Meta.key(kind, x.it.id)));
     this.queue = [...fresh, ...this.queue.filter((x) => !keys.has(Meta.key(x.kind, x.it.id)))];
     this._pump();
@@ -151,11 +178,11 @@ class Meta {
   // Look one title up now (shared with any lookup of it already running).
   lookupNow(kind, it) {
     const k = Meta.key(kind, it.id);
-    if (this.known(kind, it)) return Promise.resolve(this.get(kind, it));
+    if (this.fresh(kind, it)) return Promise.resolve(this.get(kind, it));
     if (!this.inflight.has(k)) {
       this.inflight.set(k, this._lookup(kind, it).catch((e) => {
         this.stats.failed++; this.stats.lastError = e.message;
-        if (e.status !== 401) this.ids[k] = { t: 0, at: Date.now() - BO_RETRY + 300000 };   // failed: leave it alone for 5 minutes
+        if (e.status !== 401 && !this.known(kind, it)) this.ids[k] = { t: 0, at: Date.now() - BO_RETRY + 300000 };   // failed: leave it alone for 5 minutes
         throw e;
       }).finally(() => { this.inflight.delete(k); this._save(); }));
     }
@@ -183,10 +210,11 @@ class Meta {
   }
 
   // TMDB facts by TMDB id (cached for a month). null when TMDB has no such title.
-  async details(kind, tid) {
+  // genres: facts saved before 2.8.0 have no genres; ask again for this one title when they are needed.
+  async details(kind, tid, { genres = false } = {}) {
     const type = Meta.type(kind), ik = type + ':' + tid;
     const hit = this.info[ik];
-    if (this._infoFresh(hit, type)) return hit;
+    if (this._infoFresh(hit, type) && !(genres && !hit.gen)) return hit;
     const d = await this.tmdb.find(`/${type}/${encodeURIComponent(tid)}`, { append_to_response: type === 'tv' ? 'content_ratings' : 'release_dates' });
     if (!d) { delete this.info[ik]; return null; }
     let cert = '';
@@ -200,6 +228,7 @@ class Meta {
     }
     const cc = [...new Set([...(d.origin_country || []), ...((d.production_countries || []).map((c) => c.iso_3166_1))].filter(Boolean))];
     const v = { rev: num(d.revenue), votes: num(d.vote_count), pop: Math.round(num(d.popularity)), lang: d.original_language || '', cc,
+      gen: (d.genres || []).map((g) => g && g.id).filter(Boolean),
       cert: String(cert).trim().toUpperCase(), adult: !!d.adult, poster: d.poster_path || '', backdrop: d.backdrop_path || '',
       overview: String(d.overview || '').slice(0, 400), at: Date.now() };
     if (type === 'tv') {
@@ -213,13 +242,35 @@ class Meta {
     return v;
   }
 
+  // Who a provider title is for (server/audience.js). Never fails: without TMDB the provider's category decides.
+  async audience(kind, item) {
+    let m = null;
+    if (this.enabled()) {
+      m = await this.lookupNow(kind, item).catch(() => null);
+      if (m && !m.gen) m = await this.details(kind, this.ids[Meta.key(kind, item.id)].t, { genres: true }).catch(() => m);
+    }
+    return audienceOf({ kind, cat: item.cat, ...(m ? { cert: m.cert, genres: m.gen, adult: m.adult } : {}) });
+  }
+
+  // A big catalogue makes this file tens of MB: write it at most every 30 seconds, and without holding up requests.
   _save() {
-    if (this.saveT) return;
-    this.saveT = setTimeout(() => {
+    if (this.saveT || this.closed) { this.dirty = true; return; }
+    this.saveT = setTimeout(async () => {
+      this.dirty = false;
+      try { await fs.promises.writeFile(this.file + '.tmp', this._json()); if (!this.closed) await fs.promises.rename(this.file + '.tmp', this.file); } catch { /* ignore */ }
       this.saveT = null;
-      try { fs.writeFileSync(this.file + '.tmp', JSON.stringify({ ids: this.ids, info: this.info })); fs.renameSync(this.file + '.tmp', this.file); } catch { /* ignore */ }
-    }, 2000);
+      if (this.dirty) this._save();
+    }, Object.keys(this.info).length > 2000 ? 30000 : 2000);
     this.saveT.unref();
+  }
+  _json() { return JSON.stringify({ ids: this.ids, info: this.info }); }
+
+  shutdown() {
+    if (this.closed) return;
+    this.closed = true; this.queue = [];
+    if (!this.saveT) return;
+    clearTimeout(this.saveT);
+    try { fs.writeFileSync(this.file + '.exit.tmp', this._json()); fs.renameSync(this.file + '.exit.tmp', this.file); } catch { /* ignore */ }
   }
 }
 
@@ -288,7 +339,8 @@ class Vod {
 
   // ---- the movie catalog in the shape findMatch() wants ----
   _matchable(d) {
-    if (!d.matchable) d.matchable = d.items.map((i) => ({ streamId: i.id, name: String(i.name || ''), ext: i.ext, tmdb: i.tmdb, p: parseVodName(i.name) }));
+    // Adult videos never stand in for a movie that happens to share their name.
+    if (!d.matchable) d.matchable = d.items.filter((i) => !(this.curator && this.curator.isAdult(i))).map((i) => ({ streamId: i.id, name: String(i.name || ''), ext: i.ext, tmdb: i.tmdb, p: parseVodName(i.name) }));
     return { at: d.at, items: d.matchable };
   }
 
@@ -342,18 +394,18 @@ class Vod {
     if (loose && !d.normed) d.normed = d.items.map((i) => norm(i.name.replace(/[._]/g, ' ')));
     const hidden = this.hidden(kind);   // an explicitly picked category is shown even if hidden
     const C = this.curator, isMovies = kind === 'movies';
-    const list = [], waiting = [];
-    let filtered = 0;
+    const waiting = [];
+    let list = [], filtered = 0;
     const collect = (matches) => {
       for (let i = 0; i < d.items.length; i++) {
         const it = d.items[i];
         if ((cat && it.cat !== cat) || !matches(i)) continue;
-        if (needle && !locked && ((!cat && hidden.has(it.cat)) || (C && !C.prefilter(it, false)))) {
+        if (needle && !locked && ((!cat && (hidden.has(it.cat) || (C && C.isAdult(it)))) || (C && !C.prefilter(it, false)))) {
           if (unfiltered) list.push(it); else filtered++;
           continue;
         }
         if (!cat && hidden.has(it.cat)) continue;
-        const v = C ? C.verdict(kind, it, locked, undefined, { search: !!needle }) : 'ok';
+        const v = C ? C.verdict(kind, it, locked, undefined, { search: !!needle, picked: !!cat }) : 'ok';
         if (v === 'ok') list.push(it); else if (v === 'pending') waiting.push(it);
       }
     };
@@ -364,7 +416,8 @@ class Vod {
       const typed = ` ${loose} `;
       collect((i) => d.titles[i].length > 2 && typed.includes(` ${d.titles[i]} `));
     }
-    const gross = (it) => (isMovies ? this.meta.gross(it) : null);
+    const adult = (it) => !!C && C.isAdult(it);   // never matched to TMDB: a wrong match would dress them up as a film
+    const gross = (it) => (isMovies && !adult(it) ? this.meta.gross(it) : null);
     const cmp = {
       boxoffice: (a, b) => (gross(b) || -1) - (gross(a) || -1) || b.rating - a.rating,
       rating: (a, b) => b.rating - a.rating,
@@ -374,16 +427,17 @@ class Vod {
     }[sort === 'boxoffice' && !isMovies ? 'rating' : sort] || ((a, b) => b.added - a.added);
     // Titles still being checked against TMDB (mainstream / parental filters): best candidates first.
     if (waiting.length) this.meta.enqueue(kind, waiting.sort(cmp));
-    if (isMovies && sort === 'boxoffice') this.meta.enqueue(kind, list);   // everything in view gets looked up in the background
+    if (isMovies && sort === 'boxoffice') this.meta.enqueue(kind, list.filter((it) => !adult(it) && !this.meta.known(kind, it)));   // everything in view gets looked up in the background
     list.sort(cmp);
+    if (isMovies && !needle && !cat) list = onePerMovie(list);
     const items = list.slice(offset, offset + limit).map((it) => ({
       id: it.id, name: it.title || it.name, cat: it.cat, logo: it.logo, rating: it.rating, year: it.year, ext: it.ext,
       ...(isMovies ? { gross: gross(it) } : {}),
     }));
-    if (sort !== 'boxoffice' || !isMovies) this.meta.enqueue(kind, list.slice(offset, offset + limit));
+    this.meta.enqueue(kind, list.slice(offset, offset + limit).filter((it) => !adult(it)));
     return {
       total: list.length, items, checking: waiting.length, filtered,
-      boxoffice: isMovies ? { enabled: this.meta.enabled(), pending: this.meta.unknown(kind, list), queued: this.meta.pending(), lastError: this.meta.stats.lastError } : undefined,
+      boxoffice: isMovies ? { enabled: this.meta.enabled(), pending: this.meta.unknown(kind, list.filter((it) => !adult(it))), queued: this.meta.pending(), lastError: this.meta.stats.lastError } : undefined,
     };
   }
 
@@ -403,7 +457,7 @@ class Vod {
     const j = await this.sources._json('get_vod_info', `&vod_id=${encodeURIComponent(m.id)}`).catch(() => null);
     const p = (j && j.info && !Array.isArray(j.info) && j.info) || {};
     let t = null, complete = true;
-    if (this.tmdb.configured()) {
+    if (this.tmdb.configured() && !(this.curator && this.curator.isAdult(m))) {
       try {
         let tid = m.tmdb || String(p.tmdb_id || p.tmdb || '').replace(/^0$/, '');
         if (!tid && m.title) {
@@ -421,7 +475,7 @@ class Vod {
       tagline: (t && t.tagline) || '', plot: pick(t && t.overview, p.plot, p.description),
       genres: pick(t && t.genres, p.genre), director: pick(t && t.director, p.director), cast: pick(t && t.cast, p.cast, p.actors),
       runtime: (t && t.runtime) || Math.round(num(p.duration_secs) / 60), certification: (t && t.certification) || '',
-      rating: (t && t.rating) || m.rating || 0, gross: this.meta.gross(m),
+      rating: (t && t.rating) || m.rating || 0, gross: t ? this.meta.gross(m) : null,
       trailer: pick(t && t.trailer, /^[\w-]{6,20}$/.test(yt) ? 'https://www.youtube.com/watch?v=' + yt : ''),
     };
     if (complete) this.info.set(key, { at: Date.now(), v });
@@ -470,4 +524,4 @@ class Vod {
   episodeUrl(e) { const s = this.cfg.get().source; return `${this.sources._base()}/series/${encodeURIComponent(s.username)}/${encodeURIComponent(s.password)}/${e.id}.${e.ext}`; }
 }
 
-module.exports = { Vod, Meta, cleanTitle, parseVodName, findMatch, norm };
+module.exports = { Vod, Meta, cleanTitle, parseVodName, findMatch, norm, bestCopy, onePerMovie };

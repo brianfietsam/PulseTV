@@ -30,7 +30,7 @@ function tmdbMovies() {
     { id: 501, title: 'Future Film', theatrical: now + 20 * DAY, digital: null, popularity: 80 },
     { id: 502, title: 'Now Showing', theatrical: now - 10 * DAY, digital: now + 25 * DAY, popularity: 60 },
     { id: 503, title: 'Streamer', theatrical: now - 60 * DAY, digital: now - 5 * DAY, popularity: 40 },
-    { id: 504, title: 'Corp Sword', theatrical: now + 36 * DAY, digital: null, popularity: 30, studios: ['87Eleven', 'Lionsgate'] },
+    { id: 506, title: 'Corp Sword', theatrical: now + 36 * DAY, digital: null, popularity: 30, studios: ['87Eleven', 'Lionsgate'] },
     { id: 505, title: 'Kino', theatrical: now + 40 * DAY, digital: null, popularity: 20, studios: ['Petit Films'], cc: 'FR', lang: 'fr' },
   ].map((m) => ({ ...m, release_date: ymd(m.theatrical), year: new Date(m.theatrical).getUTCFullYear() }));
 }
@@ -61,6 +61,12 @@ function tmdb(u, req, res) {
     const rd = [{ type: 3, release_date: new Date(mv.theatrical).toISOString(), certification: 'PG-13' }];
     if (mv.digital) rd.push({ type: 4, release_date: new Date(mv.digital).toISOString(), certification: '' });
     return { results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, release_date: '2001-01-01T00:00:00.000Z' }] }, { iso_3166_1: 'US', release_dates: rd }] };
+  }
+  // Only reachable by id, so the lists above keep their counts: a G-rated family cartoon.
+  if (p === '/movie/504' || p === '/movie/504/release_dates') {
+    const us = [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: '2020-06-01T00:00:00.000Z', certification: 'G' }] }];
+    return res.end(JSON.stringify(p.endsWith('dates') ? { id: 504, results: us } : { ...brief({ id: 504, title: 'Cartoon Time', release_date: '2020-06-01', popularity: 5 }), ...DETAILS,
+      genres: [{ id: 16, name: 'Animation' }, { id: 10751, name: 'Family' }], release_dates: { results: us } }));
   }
   // TV discovery: "Space Show" is on the provider (matched by title + year), "Other Show" is not.
   const now = Date.now();
@@ -171,6 +177,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
     const usRating = (cert) => ({ release_dates: { results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, certification: '12A' }] }, { iso_3166_1: 'US', release_dates: [{ type: 3, certification: cert }] }] } });
     if (u.pathname === '/tmdb/movie/603') return res.end(JSON.stringify({ id: 603, title: 'Big Blockbuster', overview: 'A very big film.', revenue: 463000000, vote_count: 12000, original_language: 'en', production_countries: [{ iso_3166_1: 'US' }], ...usRating('PG-13'), ...DETAILS }));
     if (u.pathname === '/tmdb/movie/604') return res.end(JSON.stringify({ id: 604, revenue: 12000000, vote_count: 150, original_language: 'en', production_countries: [{ iso_3166_1: 'US' }], ...usRating('R') }));
+    if (u.pathname === '/tmdb/movie/605') return res.end(JSON.stringify({ id: 605, title: 'Not On Provider', release_date: '2020-01-01', overview: 'Elsewhere for now.', vote_count: 5000, vote_average: 7, original_language: 'en', production_countries: [{ iso_3166_1: 'US' }], ...usRating('PG-13'), ...DETAILS }));
     if (u.pathname === '/tmdb/search/movie') return res.end(JSON.stringify({ results: [{ id: 604 }] }));
     if (u.pathname === '/tmdb/search/tv') return res.end(JSON.stringify({ results: [{ id: 701 }] }));
     if (u.pathname === '/tmdb/tv/701') return res.end(JSON.stringify({ id: 701, name: 'Space Show', vote_count: 900, original_language: 'en', origin_country: ['US'], content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-PG' }] } }));

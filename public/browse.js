@@ -120,7 +120,7 @@ function searchLib(v, words) {
 const cardMeta = (c) => [c.year || '', c.rating ? '★ ' + Number(c.rating).toFixed(1) : ''].filter(Boolean).join(' · ');
 
 function openCard(kind, c) {
-  if (kind === 'movies') return openSheet('movies', { id: c.id, name: c.name, logo: c.poster, year: c.year, rating: c.rating, ext: c.ext });
+  if (kind === 'movies') return openSheet('movies', { id: c.id, name: c.name, logo: c.poster, year: c.year, rating: c.rating, ext: c.ext, overview: c.overview });
   return openShowSheet({ id: c.id, name: c.name, logo: c.poster, year: c.year, rating: c.rating, overview: c.overview });
 }
 function playCard(kind, c) {

@@ -2,7 +2,7 @@
 // The Netflix-style home of the movies and tv shows pages: a featured title and rows of posters
 // (continue watching, trending, popular, new, top rated, genres), built from TMDB's lists and limited to titles
 // the provider carries, then passed through the region, mainstream and parental filters (server/curate.js).
-const { parseVodName, norm } = require('./vod');
+const { parseVodName, norm, bestCopy, onePerMovie } = require('./vod');
 const { minVotes } = require('./curate');
 
 const DAY = 86400000;
@@ -80,7 +80,7 @@ class Browse {
     if (cur && cur.sig === sig) return cur;
     const byTmdb = new Map(), byTitle = new Map();
     for (const it of d.items) {
-      if (hidden.has(it.cat)) continue;
+      if (hidden.has(it.cat) || this.vod.curator.isAdult(it)) continue;
       const p = parseVodName(it.name);
       if (p.lowQuality) continue;
       if (it.tmdb) push(byTmdb, String(it.tmdb), it);
@@ -89,7 +89,7 @@ class Browse {
     return (this.idx[kind] = { sig, byTmdb, byTitle, items: d.items, byId: d.byId });
   }
 
-  // The provider copy of a TMDB title: TMDB id first, then title + year; of several copies, the newest.
+  // The provider copy of a TMDB title: TMDB id first, then title + year; of several copies, see bestCopy.
   _match(kind, t, idx) {
     let c = idx.byTmdb.get(String(t.id)) || [];
     if (!c.length) {
@@ -98,9 +98,7 @@ class Browse {
         for (const it of idx.byTitle.get(s) || []) if (!y || !it.year || Math.abs(it.year - y) <= 1) c.push(it);
       }
     }
-    if (!c.length) return null;
-    const plain = c.filter((it) => !/\b(4k|uhd|2160p)\b/i.test(it.name));   // 1080p plays more widely than huge 4K files
-    return (plain.length ? plain : c).reduce((a, b) => (b.added > a.added ? b : a));
+    return bestCopy(c);
   }
 
   // t: TMDB list entry when the row came from TMDB; otherwise TMDB facts (posters) are used when known.
@@ -187,8 +185,9 @@ class Browse {
     await this._pool([...tids].slice(0, MAX_DETAILS).map((tid) => () => meta.details(kind, tid)));
 
     // New on the provider: the newest titles the filters allow, looked up as needed.
-    const fresh = idx.items.filter((it) => C.prefilter(it, locked) && C.verdict(kind, it, locked) !== 'no')
-      .sort((a, b) => b.added - a.added).slice(0, 120);
+    const newest = idx.items.filter((it) => C.prefilter(it, locked) && !this.vod.hidden(kind).has(it.cat) && C.verdict(kind, it, locked) !== 'no')
+      .sort((a, b) => b.added - a.added);
+    const fresh = (kind === 'movies' ? onePerMovie(newest) : newest).slice(0, 120);
     await this._pool(fresh.filter((it) => meta.get(kind, it) === undefined).slice(0, 60).map((it) => () => meta.lookupNow(kind, it)));
 
     defs.forEach((d, di) => {

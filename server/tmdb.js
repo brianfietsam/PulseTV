@@ -67,7 +67,7 @@ class Tmdb {
     const region = this.region();
     const k = `${id}:${region}`;
     const hit = this.dates.get(k);
-    if (hit && Date.now() - hit.at < DATES_TTL && hit.studios) return hit;   // entries saved before 2.10.0 have no studios
+    if (hit && Date.now() - hit.at < DATES_TTL && hit.studios) return hit;   // entries saved before 2.11.0 have no studios
     const m = await this._get(`/movie/${id}`, { append_to_response: 'release_dates' });
     const j = m.release_dates || {};
     const pick = (cc) => (j.results || []).find((r) => r.iso_3166_1 === cc);
@@ -109,6 +109,7 @@ class Tmdb {
       digitalEstimate: !digital && theatrical ? theatrical + EST_DIGITAL_DAYS * DAY : null,
       physical: d && d.physical,
       certification: (d && d.certification) || '',
+      genreIds: m.genre_ids || (m.genres || []).map((g) => g.id).filter(Boolean),
     };
   }
 

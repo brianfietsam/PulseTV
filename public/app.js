@@ -44,7 +44,7 @@ async function api(url, opts = {}, retried = false) {
     fetch('/api/auth').then((x) => x.json()).then(showLogin, () => showLogin()); throw new Error('Please sign in');
   }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
   return j;
 }
 const media = (p) => Remote.media(withUnlock(p));   // video sources and download links (token in the URL in the web app)
@@ -824,7 +824,8 @@ $('#pkClose').onclick = () => pkDone(null);
 $('#pkUse').onclick = () => pkDone(pkCur || null);
 $('#pkGo').onclick = () => pkLoad($('#pkPath').value.trim());
 $('#pkPath').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pkLoad($('#pkPath').value.trim()); } };
-for (const [btn, input] of [['#browseDl', '#sDlDir'], ['#browse', '#sDir'], ['#browseTv', '#sTvDir'], ['#browseMovies', '#sMovieDir']]) {
+for (const [btn, input] of [['#browseDl', '#sDlDir'], ['#browse', '#sDir'], ['#browseTv', '#sTvDir'], ['#browseMovies', '#sMovieDir'],
+  ['#browseKidsMovies', '#sKidsMovieDir'], ['#browseKidsTv', '#sKidsTvDir']]) {
   $(btn).hidden = false;
   $(btn).onclick = async () => {
     const d = window.desktop ? await window.desktop.pickFolder() : await pickServerFolder($(input).value.trim());
@@ -842,6 +843,9 @@ async function loadSettings() {
   const opts = (sel, map, val) => { if (map) $(sel).replaceChildren(...Object.entries(map).map(([value, textContent]) => el('option', { value, textContent }))); $(sel).value = val; };
   opts('#sTvMonitor', tv && tv.options.monitor, c.tvMonitor); opts('#sTvNewSeasons', tv && tv.options.newSeasons, c.tvNewSeasons);
   $('#sTvDir').value = c.tvDir || ''; $('#sTvDir').placeholder = (c.downloadDir || '') + (c.downloadDir && c.downloadDir.includes('/') ? '/' : '\\') + 'TV Shows';
+  const inDl = (name) => (c.downloadDir || '') + (c.downloadDir && c.downloadDir.includes('/') ? '/' : '\\') + name;
+  $('#sKidsMovieDir').value = c.kidsMovieDir || ''; $('#sKidsMovieDir').placeholder = inDl('Kids Movies');
+  $('#sKidsTvDir').value = c.kidsTvDir || ''; $('#sKidsTvDir').placeholder = inDl('Kids TV Shows');
   $('#sTvSeasonF').checked = c.tvSeasonFolders !== false; $('#sTvNaming').value = c.tvNaming || 'standard';
   $('#sTvSpecials').checked = !!c.tvSpecials; $('#sTvUnmonDel').checked = c.tvUnmonitorDeleted !== false; $('#sTvHrs').value = c.tvCheckHours;
   $('#sType').value = c.source.type; typeUi();
@@ -1016,7 +1020,7 @@ async function saveSettings(quiet) {
   const body = {
     source: { type: $('#sType').value, server: $('#sServer').value.trim(), username: $('#sUser').value.trim(), password: $('#sPass').value, m3uUrl: $('#sM3u').value.trim() },
     downloadDir: $('#sDlDir').value.trim(), tmdbKey: $('#sTmdb').value.trim(), clearTmdbKey: $('#sClearTmdb').checked,
-    shrinkGB: +$('#sShrink').value,
+    shrinkGB: +$('#sShrink').value, kidsMovieDir: $('#sKidsMovieDir').value.trim(), kidsTvDir: $('#sKidsTvDir').value.trim(),
     tvDir: $('#sTvDir').value.trim(), tvSeasonFolders: $('#sTvSeasonF').checked, tvNaming: $('#sTvNaming').value,
     tvMonitor: $('#sTvMonitor').value || 'all', tvNewSeasons: $('#sTvNewSeasons').value || 'all', tvSpecials: $('#sTvSpecials').checked,
     tvUnmonitorDeleted: $('#sTvUnmonDel').checked, tvCheckHours: +$('#sTvHrs').value || 3,

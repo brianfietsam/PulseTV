@@ -90,8 +90,8 @@ async function loadLib(v, reset, keep) {
   try { r = await api('/api/vod/items?' + qs); } catch (e) { $(`#${v}Note`).textContent = e.message; return; }
   if (tok !== L.tok) return;
   const grid = $(`#${v}Grid`);
-  if (reset || keep) grid.replaceChildren();
-  r.items.forEach((it) => grid.append(libCard(v, it)));
+  if (keep) refreshCards(v, grid, r.items);
+  else { if (reset) grid.replaceChildren(); grid.append(...r.items.map((it) => libCard(v, it))); }
   L.n = (reset || keep ? 0 : L.n) + r.items.length;
   $(`#${v}More`).hidden = L.n >= r.total;
   if (!r.total) {
@@ -110,7 +110,7 @@ async function loadLib(v, reset, keep) {
   }
   $(`#${v}Note`).textContent = note;
   if (r.total && r.filtered) {
-    $(`#${v}Note`).append(` · ${r.filtered} more in hidden categories or left out by your region filter `, showFiltered(v, r.filtered));
+    $(`#${v}Note`).append(` · ${r.filtered} more in hidden or adult categories, or left out by your region filter `, showFiltered(v, r.filtered));
   }
   if (poll) libPoll = setTimeout(() => view === v && loadLib(v, false, true), poll);
 }
@@ -121,7 +121,7 @@ const showFiltered = (v, n) => el('button', { type: 'button', textContent: n ===
 async function emptySearch(v, words, r, box, current) {
   if (r.filtered) {
     const one = r.filtered === 1;
-    box.append(el('p', { textContent: `${r.filtered} ${one ? 'match is' : 'matches are'} in a hidden category or left out by your region filter.` }),
+    box.append(el('p', { textContent: `${r.filtered} ${one ? 'match is' : 'matches are'} in a hidden or adult category, or left out by your region filter.` }),
       showFiltered(v, r.filtered));
   }
   const other = v === 'movies' ? 'shows' : 'movies', name = other === 'movies' ? 'movies' : 'tv shows';
@@ -133,11 +133,23 @@ async function emptySearch(v, words, r, box, current) {
   else if (!r.filtered) box.append(el('p', { textContent: 'Your provider does not list a title with that name.' }));
 }
 
+// Refresh in place: cards that did not change stay the same elements, so posters do not reload and taps, focus
+// and the scroll position survive.
+function refreshCards(v, grid, items) {
+  const old = new Map([...grid.children].map((c) => [c.dataset.k, c]));
+  const next = items.map((it) => old.get(cardKey(it)) || libCard(v, it));
+  if (next.length === grid.children.length && next.every((c, i) => c === grid.children[i])) return;
+  const focused = grid.contains(document.activeElement) ? document.activeElement : null;
+  grid.replaceChildren(...next);
+  if (focused && focused.isConnected) focused.focus({ preventScroll: true });
+}
+const cardKey = (it) => it.id + '|' + (it.gross || '');
+
 function libCard(v, it) {
   const po = el('div', { className: 'po' }, el('span', { textContent: it.name }));
   if (it.logo) po.append(el('img', { src: it.logo, loading: 'lazy', alt: '', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }));
   const sub = [it.year || '', it.rating ? '★ ' + it.rating.toFixed(1) : ''].filter(Boolean).join(' · ');
-  return el('button', { type: 'button', className: 'card', title: it.name, onclick: () => openSheet(v, it) }, po,
+  return el('button', { type: 'button', className: 'card', title: it.name, 'data-k': cardKey(it), onclick: () => openSheet(v, it) }, po,
     el('div', { className: 'ct' }, el('b', { textContent: it.name }), sub ? el('span', { textContent: sub }) : null,
       it.gross ? el('span', { className: 'gross', textContent: money(it.gross) + ' box office' }) : null));
 }
@@ -156,6 +168,7 @@ function showSheet(title, { poster = '', meta = [], plot = '', actions = [] } = 
   sheetPoster(poster);
   $('#shMeta').textContent = meta.filter(Boolean).join(' · ');
   $('#shActions').replaceChildren(...actions);
+  $('#shKids').replaceChildren();
   $('#shPlot').textContent = plot;
   $('#shFacts').replaceChildren(); $('#shBody').replaceChildren();
   $('#sheet').hidden = false;
@@ -175,32 +188,102 @@ function sheetFacts(pairs) {
 const runtime = (min) => (min ? (min >= 60 ? `${Math.floor(min / 60)}h ` : '') + `${min % 60}m` : '');
 const trailerLink = (url) => (url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: 'watch on YouTube' }) : '');
 
+/* ---------- kids or not: which folder a title is saved in ---------- */
+// The "save in" choice on an info panel. st: { kids: the user's choice (undefined = go with the suggestion), aud: the
+// server's suggestion, off: no choice to offer }. onPick saves a change right away (monitored shows, watchlist).
+function kidsChooser(kind, st, onPick) {
+  const note = el('small', { className: 'muted' });
+  const paint = () => {
+    const cur = st.kids ?? (st.aud ? st.aud.kids : undefined);
+    btns.forEach((b, i) => { const on = cur === !!i; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    note.textContent = !st.aud ? 'checking who it’s for…' : (st.aud.kids ? 'Suggested: kids. ' : '') + (st.aud.reason || 'No age rating found.');
+    box.hidden = !!st.off;
+  };
+  const btns = (kind === 'movies' ? ['Movies', 'Kids Movies'] : ['TV Shows', 'Kids TV Shows']).map((textContent, i) => el('button', { type: 'button', textContent, onclick: async () => {
+    const before = st.kids;
+    st.kids = !!i; paint();
+    if (!onPick) return;
+    try { await onPick(st.kids); } catch (e) { st.kids = before; paint(); toast(e.message, true); }
+  } }));
+  const box = el('div', { className: 'kidpick', role: 'group', 'aria-label': 'Save in' }, el('span', { textContent: 'save in' }), ...btns, note);
+  box.paint = paint;
+  paint();
+  return box;
+}
+// Ask the server who a provider title is for, and show the choice once the panel is up.
+function askKids(kind, id, st, onPick) {
+  if (Parental.locked()) return;
+  const box = kidsChooser(kind, st, onPick);
+  $('#shKids').replaceChildren(box);
+  api(`/api/vod/audience?kind=${kind}&id=${encodeURIComponent(id)}`)
+    .then((a) => { st.aud = a; }, (e) => { if (e.status === 404) st.off = true; else st.aud = { kids: false, reason: '' }; })   // 404: a server from before 2.8.0
+    .then(box.paint);
+}
+
 async function queue(body, what) {
   try {
     const r = await api('/api/downloads', { method: 'POST', body });
-    toast(`${r.queued} ${r.queued === 1 ? 'download' : 'downloads'} queued: ${what}`);
+    if (r.jobs && r.jobs.every((j) => j.status === 'done')) return toast(`Nothing to download: ${what} is ${r.jobs[0].note || 'already downloaded'}`);
+    toast(`${r.queued} ${r.queued === 1 ? 'download' : 'downloads'} queued${r.kids ? ' in the kids folder' : ''}: ${what}`);
   } catch (e) { toast(e.message, true); }
 }
 
-async function openSheet(v, it) {
+function openSheet(v, it) {
   const meta = [it.year || '', it.rating ? '★ ' + it.rating.toFixed(1) : '', it.gross ? money(it.gross) + ' worldwide box office' : ''];
-  if (v === 'movies') {
-    const current = showSheet(it.name, { poster: it.logo, meta, plot: 'loading movie info…', actions: [
-      el('button', { type: 'button', className: 'solid', textContent: '▶ watch now', onclick: () => { sheetClose(); playVod('m-' + it.id, it.ext, it.name); } }),
-      Parental.locked() ? null : el('button', { type: 'button', textContent: '⬇ download', onclick: () => { queue({ type: 'movie', id: it.id }, it.name); sheetClose(); } })] });
-    let m;
-    try { m = await api('/api/vod/movie/' + encodeURIComponent(it.id)); }
-    catch (e) { if (current()) $('#shPlot').textContent = 'Movie info is unavailable: ' + e.message; return; }
-    if (!current()) return;
-    if (m.poster) sheetPoster(m.poster);
-    $('#shTagline').textContent = m.tagline;
-    $('#shMeta').textContent = [m.year || '', m.certification, runtime(m.runtime), m.rating ? '★ ' + m.rating.toFixed(1) : ''].filter(Boolean).join(' · ');
-    $('#shPlot').textContent = m.plot || 'No description available.';
-    sheetFacts([['Genre', m.genres], ['Director', m.director], ['Cast', m.cast], ['Box office', m.gross ? money(m.gross) + ' worldwide' : ''],
-      ['Category', m.category], ['Your copy', `${m.providerName} (${m.ext.toUpperCase()})`], ['Trailer', trailerLink(m.trailer)]]);
-    return;
-  }
-  return openShowSheet(it, meta);
+  return v === 'movies' ? openMovieSheet(it, meta) : openShowSheet(it, meta);
+}
+
+/* ---------- a movie: play or resume, watched mark, download status (the show panel for a single film) ---------- */
+let movieTimer = 0;
+async function openMovieSheet(it, meta) {
+  clearTimeout(movieTimer);
+  const key = 'm-' + it.id;
+  let p = null, d = {};
+  const kid = {};   // saved with the kids movies or not
+  const current = showSheet(it.name, { poster: it.logo, meta, plot: it.overview || 'loading movie info…' });
+  askKids('movies', it.id, kid);
+  const renderActions = () => {
+    const kids = Parental.locked();   // downloads need the PIN
+    const local = d.playable && !kids ? `/dl?f=${encodeURIComponent(d.file)}` : null;
+    const partial = p && !p.watched && p.pos >= 15;
+    const watched = !!(p && p.watched);
+    // Only files the browser plays as they are can jump to where you left off; converted ones start over.
+    const resumes = partial && (local || /^(mp4|m4v|webm)$/i.test(it.ext || ''));
+    const focus = $('#shActions').contains(document.activeElement) ? [...$('#shActions').children].indexOf(document.activeElement) : -1;
+    $('#shActions').replaceChildren(...[
+      el('button', { type: 'button', className: 'solid', textContent: resumes ? `▶ resume at ${hms(p.pos)}` : watched ? '▶ watch again' : '▶ watch now',
+        onclick: () => { sheetClose(); playVod(key, it.ext, it.name, [], { local }); } }),
+      kids ? null : d.status === 'downloaded' ? el('button', { type: 'button', disabled: true, textContent: '✓ downloaded' })
+        : d.status === 'queued' || d.status === 'downloading' ? el('button', { type: 'button', textContent: d.status === 'queued' ? '⏳ queued' : `⬇ downloading ${Math.floor((d.progress || 0) * 100)}%`, title: 'Open downloads', onclick: () => { sheetClose(); setView('downloads'); } })
+          : el('button', { type: 'button', textContent: d.status === 'failed' ? '⬇ try the download again' : '⬇ download', title: d.error || '', onclick: async () => { await queue({ type: 'movie', id: it.id, kids: kid.kids }, it.name); refresh(); } }),
+      el('button', { type: 'button', className: watched ? 'on' : '', 'aria-pressed': watched, textContent: watched ? '✓ watched' : '○ mark watched', onclick: async () => {
+        try { p = await api('/api/progress/' + key, { method: 'PUT', body: { pos: 0, dur: (p && p.dur) || 0, watched: !watched } }); HOME.movies.at = 0; } catch (e) { toast(e.message, true); }
+        if (current()) refresh();
+      } }),
+    ].filter(Boolean));
+    if (focus >= 0) $('#shActions').children[focus]?.focus();
+  };
+  const load = async () => {
+    const [m, pr] = await Promise.all([api('/api/vod/movie/' + encodeURIComponent(it.id)), api('/api/progress?keys=' + key).catch(() => ({}))]);
+    if (!current()) return null;
+    d = m.download || {}; p = pr[key] || null;
+    renderActions();
+    clearTimeout(movieTimer);
+    if (d.status === 'queued' || d.status === 'downloading') movieTimer = setTimeout(() => current() && refresh(), 3000);
+    return m;
+  };
+  const refresh = () => load().catch(() => {});
+  renderActions();
+  let m;
+  try { m = await load(); }
+  catch (e) { if (current()) $('#shPlot').textContent = 'Movie info is unavailable: ' + e.message; return; }
+  if (!m) return;
+  if (m.poster) sheetPoster(m.poster);
+  $('#shTagline').textContent = m.tagline;
+  $('#shMeta').textContent = [m.year || '', m.certification, runtime(m.runtime), m.rating ? '★ ' + m.rating.toFixed(1) : ''].filter(Boolean).join(' · ');
+  $('#shPlot').textContent = m.plot || it.overview || 'No description available.';
+  sheetFacts([...(it.facts || []), ['Genre', m.genres], ['Director', m.director], ['Cast', m.cast], ['Box office', m.gross ? money(m.gross) + ' worldwide' : ''],
+    ['Category', m.category], ['Your copy', `${m.providerName} (${m.ext.toUpperCase()})`], ['Trailer', trailerLink(m.trailer)]]);
 }
 
 /* ---------- downloads ---------- */

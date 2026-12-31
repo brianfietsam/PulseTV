@@ -18,6 +18,7 @@ const MONITOR = {
   none: 'None',
 };
 const NEW_SEASONS = { all: 'All new seasons', none: 'No new seasons' };
+const ACTIVE = ['queued', 'downloading', 'shrink-queued', 'shrinking'];
 const RECENT_MS = 90 * 86400000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
@@ -72,6 +73,12 @@ class Shows {
     s.got = s.got || {};
     s.got[src.id] = rel;
     this.save();
+  }
+
+  // The queue entry for an episode, in whichever folder (kids or not): one in progress, else the newest.
+  _jobOf(show, season, e) {
+    const jobs = [false, true].map((kids) => this.downloads.jobFor(this.downloads.abs(this.downloads.episodeRel(show, season, e, kids)))).filter(Boolean);
+    return jobs.find((j) => ACTIVE.includes(j.status)) || jobs.sort((a, b) => b.at - a.at)[0] || null;
   }
 
   _airedAt(e) {
@@ -136,6 +143,7 @@ class Shows {
     let s = this.get(id);
     if (!s) { s = { id: String(id), addedAt: Date.now(), got: {} }; this.items.push(s); }
     Object.assign(s, { name: show.name, year: show.year, logo: show.logo });
+    if (opts.kids !== undefined) s.kids = !!opts.kids;
     this._apply(s, show, o);
     this.save();
     const queued = opts.search === false ? 0 : await this._search(s, show);
@@ -147,6 +155,15 @@ class Shows {
     this.items = this.items.filter((s) => s.id !== String(id));
     if (this.items.length !== n) this.save();
     return this.items.length !== n;
+  }
+
+  // Save new episodes in the kids folder, or stop doing so. Episodes already saved or queued stay where they are.
+  setKids(id, on) {
+    const s = this.get(id);
+    if (!s) throw new Error('This show is not monitored');
+    s.kids = !!on;
+    this.save();
+    return this.pub(s);
   }
 
   async setSeason(id, season, on) {
@@ -183,15 +200,15 @@ class Shows {
       if (f) { const rel = this.downloads.relOf(f); if (rel && s.got[e.id] !== rel) s.got[e.id] = rel; continue; }
       if (!s.eps[e.id]) continue;
       if (s.got[e.id] && unmonitorDeleted) { s.eps[e.id] = false; delete s.got[e.id]; continue; }   // deleted by you: leave it gone
-      const job = this.downloads.jobFor(this.downloads.abs(this.downloads.episodeRel(show, se.season, e)));
-      if (job && ['queued', 'downloading', 'shrink-queued', 'shrinking'].includes(job.status)) continue;
+      const job = this._jobOf(show, se.season, e);
+      if (job && ACTIVE.includes(job.status)) continue;
       want.push(e.id);
     }
     s.lastSearch = Date.now();
     s.snap = { id: show.id, name: show.name, year: show.year, logo: show.logo, seasons: show.seasons };   // for counts without asking the provider
     this.save();
     if (!want.length) return 0;
-    const jobs = await this.downloads.addEpisodes(s.id, { episodeIds: want, origin: 'shows', show });
+    const jobs = await this.downloads.addEpisodes(s.id, { episodeIds: want, origin: 'shows', show, kids: !!s.kids });
     return jobs.filter((j) => j.status === 'queued' || j.status === 'downloading').length;
   }
 
@@ -240,7 +257,7 @@ class Shows {
     const out = {};
     for (const se of show.seasons) for (const e of se.episodes) {
       const f = this.fileOf(show, se.season, e, s);
-      const job = this.downloads.jobFor(this.downloads.abs(this.downloads.episodeRel(show, se.season, e)));
+      const job = this._jobOf(show, se.season, e);
       const monitored = s ? !!s.eps[e.id] : false;
       let status;
       if (f && !(job && ['queued', 'downloading'].includes(job.status))) status = 'downloaded';
@@ -254,7 +271,7 @@ class Shows {
 
   pub(s, show) {
     const out = { id: s.id, name: s.name, year: s.year, logo: s.logo, monitor: s.monitor, monitorLabel: MONITOR[s.monitor],
-      newSeasons: s.newSeasons, specials: s.specials, seasons: s.seasons, addedAt: s.addedAt, lastSearch: s.lastSearch || 0, lastError: s.lastError || null };
+      newSeasons: s.newSeasons, specials: s.specials, kids: !!s.kids, seasons: s.seasons, addedAt: s.addedAt, lastSearch: s.lastSearch || 0, lastError: s.lastError || null };
     if (show) {
       const st = Object.values(this.episodes(show));
       out.counts = {

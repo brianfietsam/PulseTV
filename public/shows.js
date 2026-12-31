@@ -41,8 +41,6 @@ $('#tvLists').onclick = (e) => {
 TV.tab = ['library', 'mine', 'discover'].includes(prefs.get('tvTab2', 'home')) ? prefs.get('tvTab2') : 'home';
 
 /* ---------- discover: what is hot right now, among the shows your provider has ---------- */
-TV.dcFilter = prefs.get('dc.filter', 'all');
-TV.dcTok = 0;
 const DC_LABEL = { all: 'Trending, popular, airing and new shows', trending: 'Trending on TMDB this week', airing: 'Airing now: episodes this week',
   recent: 'New episodes in the last 30 days', new: 'Series that premiered in the last 6 months', popular: 'Most popular shows right now' };
 const shortDay = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -58,36 +56,56 @@ function epWhen(ms) {
 }
 const epLine = (e) => (e ? `S${e.season}E${e.num} ${epWhen(e.date)}` : '');
 
-async function loadDiscover() {
-  const tok = ++TV.dcTok;
-  TV.dcStale = false;
-  document.querySelectorAll('#dcFilters button').forEach((b) => b.classList.toggle('on', b.dataset.f === TV.dcFilter));
-  $('#dcSort').value = prefs.get('dc.sort', 'popularity');
-  $('#dcNote').textContent = 'Checking what’s popular and on air, and matching it to your provider… (the first time takes a little while)';
+// The Discover tab of both pages: what differs between tv shows and movies.
+const DISC = {
+  series: { ids: 'dc', pref: 'dc', word: 'shows', label: DC_LABEL, card: (s) => discoverCard(s), anywhere: [] },
+  movies: { ids: 'md', pref: 'md', word: 'movies', card: (m) => discoverMovieCard(m), anywhere: ['theaters', 'streaming', 'soon'],   // also lists movies the provider lacks
+    label: { all: 'Trending, popular and new movies', trending: 'Trending on TMDB this week', popular: 'Most popular movies right now', new: 'Released in the last 12 months',
+      theaters: 'Now playing in theaters', streaming: 'Recent and upcoming streaming releases', soon: 'Major movies coming to theaters' } },
+};
+for (const k of ['series', 'movies']) Object.assign(DISC[k], { filter: prefs.get(DISC[k].pref + '.filter', 'all'), tok: 0 });
+
+async function loadDiscover(kind = 'series') {
+  const D = DISC[kind], tok = ++D.tok, $d = (x) => $('#' + D.ids + x);
+  if (!D.label[D.filter]) D.filter = 'all';
+  document.querySelectorAll(`#${D.ids}Filters button`).forEach((b) => b.classList.toggle('on', b.dataset.f === D.filter));
+  $d('Sort').value = prefs.get(D.pref + '.sort', 'popularity');
+  $d('Note').textContent = 'Checking what’s popular right now and matching it to your provider… (the first time takes a little while)';
   let r;
-  try { r = await api(`/api/vod/discover?filter=${TV.dcFilter}&sort=${$('#dcSort').value}`); }
-  catch (e) { if (tok === TV.dcTok) { $('#dcNote').textContent = ''; $('#dcGrid').replaceChildren(el('p', { className: 'err', textContent: e.message })); } return; }
-  if (tok !== TV.dcTok) return;
+  try {
+    r = await api(`/api/vod/discover?kind=${kind}&filter=${D.filter}&sort=${$d('Sort').value}${D.all ? '&unfiltered=1' : ''}`);
+    if (kind === 'movies' && !r.needsKey && r.kind !== 'movies') throw new Error('Discover for movies needs the latest PrimeTV Server. It updates itself when nobody is watching.');
+  } catch (e) { if (tok === D.tok) { $d('Note').textContent = ''; $d('Grid').replaceChildren(el('p', { className: 'err', textContent: e.message })); } return; }
+  if (tok !== D.tok) return;
   if (r.needsKey) {
-    $('#dcNote').textContent = '';
-    $('#dcGrid').replaceChildren(el('div', { className: 'panel' }, el('b', { textContent: 'Connect TMDB to discover shows' }),
-      el('div', { className: 'muted', textContent: 'Discovery uses TMDB’s popularity and air dates. Create a free account at themoviedb.org, copy the API key and paste it under Settings → movies & tv shows.' }),
+    $d('Note').textContent = '';
+    $d('Grid').replaceChildren(el('div', { className: 'panel' }, el('b', { textContent: `Connect TMDB to discover ${D.word}` }),
+      el('div', { className: 'muted', textContent: 'Discovery uses TMDB’s popularity and release dates. Create a free account at themoviedb.org, copy the API key and paste it under Settings → movies & tv shows.' }),
       el('button', { type: 'button', textContent: 'Open Settings', onclick: () => setView('settings') })));
     return;
   }
-  document.querySelectorAll('#dcFilters button').forEach((b) => {
+  document.querySelectorAll(`#${D.ids}Filters button`).forEach((b) => {
     const n = r.counts[b.dataset.f];
     b.textContent = b.textContent.replace(/ \(\d+\)$/, '') + (n != null ? ` (${n})` : '');
   });
-  $('#dcNote').textContent = `${DC_LABEL[r.filter]} · ${r.items.length} on your provider · from ${r.checked} shows TMDB lists right now`;
-  $('#dcGrid').replaceChildren(...(r.items.length ? r.items.map(discoverCard)
+  const have = r.items.filter((x) => x.provider).length;
+  $d('Note').textContent = D.anywhere.includes(r.filter) ? `${D.label[r.filter]} · ${r.items.length} movies, ${have} on your provider`
+    : `${D.label[r.filter]} · ${r.items.length} on your provider · from ${r.checked} ${D.word} TMDB lists right now`;
+  // Release lists leave out smaller and foreign movies (Settings → movies & tv shows); this shows them for now.
+  if (r.hidden || (D.all && D.anywhere.includes(r.filter))) {
+    $d('Note').append(D.all ? ' · showing everything ' : ` · ${r.hidden} smaller or foreign hidden `,
+      el('button', { type: 'button', className: 'relall', textContent: D.all ? 'hide smaller and foreign' : 'show all', onclick: () => { D.all = !D.all; loadDiscover(kind); } }));
+  }
+  $d('Grid').replaceChildren(...(r.items.length ? r.items.map(D.card)
     : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'nothing here right now' }),
-      el('p', { textContent: 'None of these shows are on your provider (or they are in categories you hid).' }))]));
+      el('p', { textContent: `None of these ${D.word} are on your provider (or they are in categories you hid).` }))]));
 }
 
+const posterBox = (name, src) => el('div', { className: 'po' }, el('span', { textContent: name }),
+  src ? el('img', { src, loading: 'lazy', alt: '', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }) : null);
+
 function discoverCard(s) {
-  const po = el('div', { className: 'po' }, el('span', { textContent: s.name }));
-  if (s.poster) po.append(el('img', { src: s.poster, loading: 'lazy', alt: '', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }));
+  const po = posterBox(s.name, s.poster);
   if (s.trending) po.append(el('b', { className: 'rank', textContent: '#' + s.trending }));
   const tags = [];
   if (s.trending) tags.push(['🔥 trending', 'hot']);
@@ -112,13 +130,16 @@ function openDiscovered(s) {
     ['On your provider', `${s.provider.name} (${s.provider.cat})`],
   ] }, [s.year || '', s.rating ? '★ ' + s.rating.toFixed(1) : '', s.genres]);
 }
-$('#dcFilters').onclick = (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  TV.dcFilter = b.dataset.f; prefs.set('dc.filter', TV.dcFilter);
-  loadDiscover();
-};
-$('#dcSort').onchange = () => { prefs.set('dc.sort', $('#dcSort').value); loadDiscover(); };
+for (const kind of ['series', 'movies']) {
+  const D = DISC[kind];
+  $(`#${D.ids}Filters`).onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    D.filter = b.dataset.f; prefs.set(D.pref + '.filter', D.filter);
+    loadDiscover(kind);
+  };
+  $(`#${D.ids}Sort`).onchange = () => { prefs.set(D.pref + '.sort', $(`#${D.ids}Sort`).value); loadDiscover(kind); };
+}
 
 async function countShows() {
   try { const r = await api('/api/shows'); $('#tvCount').textContent = r.items.length ? `(${r.items.length})` : ''; TV.opts = r.options; } catch { /* signed out */ }
@@ -145,7 +166,7 @@ async function loadMine() {
   $('#tvList').replaceChildren(...(r.items.length ? r.items.sort((a, b) => a.name.localeCompare(b.name)).map((s) => el('div', { className: 'item show-row' },
     s.logo ? el('img', { src: s.logo, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror() { this.remove(); } }) : null,
     el('div', { className: 't' }, el('b', { textContent: s.name + (s.year ? ` (${s.year})` : '') }),
-      el('div', { className: 'muted', textContent: `monitoring: ${s.monitorLabel.toLowerCase()} · ${countsText(s.counts)}` }),
+      el('div', { className: 'muted', textContent: `${s.kids ? 'kids · ' : ''}monitoring: ${s.monitorLabel.toLowerCase()} · ${countsText(s.counts)}` }),
       s.lastError ? el('div', { className: 'err', textContent: s.lastError }) : null),
     el('button', { type: 'button', className: 'solid', textContent: 'open', onclick: () => openShowSheet({ id: s.id, name: s.name, logo: s.logo, year: s.year }) }),
     el('button', { type: 'button', textContent: 'search', title: 'Look for missing episodes now', onclick: () => checkShows(s.id) })))
@@ -170,7 +191,7 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
   clearTimeout(showTimer);
   const current = showSheet(it.name, { poster: it.logo, meta });
   $('#shBody').append(el('div', { className: 'muted', textContent: 'loading seasons…' }));
-  const ui = { panel: false };
+  const ui = { panel: false, kid: {}, mon: null };
   let s;
   try { s = await api('/api/vod/series/' + encodeURIComponent(it.id)); }
   catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
@@ -189,11 +210,20 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
     } catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
     if (!current()) return;
     TV.opts = st.options;
+    ui.mon = st.show;
+    if (st.show) ui.kid.kids = !!st.show.kids;
+    $('#shKids .kidpick')?.paint();
     flat.forEach((e) => { const x = st.episodes[e.id]; e.file = x && x.playable ? x.file : null; });
     renderShow(it, s, flat, st, pr, ui, refresh);
     if (Object.values(st.episodes).some((x) => x.status === 'queued' || x.status === 'downloading')) showTimer = setTimeout(() => current() && refresh(), 3000);
   };
   await refresh();
+  // Whether it is saved with the kids shows: for a monitored show a change applies at once, to episodes from now on.
+  if (current()) askKids('series', it.id, ui.kid, async (on) => {
+    if (!ui.mon) return;
+    await api(`/api/shows/${encodeURIComponent(it.id)}/kids`, { method: 'PUT', body: { on } });
+    toast(`New episodes will be saved in ${on ? 'Kids TV Shows' : 'TV Shows'}. Episodes you have stay where they are.`);
+  });
 }
 
 // The episode to offer first: the one you are part way through, else the one after the last you watched.
@@ -220,7 +250,7 @@ function renderShow(it, s, flat, st, pr, ui, refresh) {
     nx ? el('button', { type: 'button', className: 'solid', textContent: nx.label, onclick: () => watch(nx.e) }) : null,
     kids ? null : el('button', { type: 'button', className: mon ? 'mon on' : '', textContent: mon ? `◆ monitoring: ${mon.monitorLabel.toLowerCase()}` : '＋ monitor',
       'aria-expanded': ui.panel, onclick: () => { ui.panel = !ui.panel; renderShow(it, s, flat, st, pr, ui, refresh); } }),
-    kids ? null : el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', seriesId: it.id }, it.name); setTimeout(refresh, 600); } }));
+    kids ? null : el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', seriesId: it.id, kids: ui.kid.kids }, it.name); setTimeout(refresh, 600); } }));
 
   const body = [];
   if (ui.panel) body.push(monitorPanel(it, mon, ui, refresh));
@@ -244,8 +274,8 @@ function renderShow(it, s, flat, st, pr, ui, refresh) {
           refresh();
         }) : null,
         el('b', { textContent: `${label} · ${eps.length} episodes${have ? ` · ${have} downloaded` : ''}` }),
-        el('button', { type: 'button', textContent: '⬇ season', onclick: () => { queue({ type: 'season', seriesId: it.id, season: se.season }, `${it.name} ${label.toLowerCase()}`); setTimeout(refresh, 600); } })),
-      ...eps.map((e) => epRow(it, e, E[e.id] || {}, pr['e-' + e.id], mon, watch, refresh))));
+        el('button', { type: 'button', textContent: '⬇ season', onclick: () => { queue({ type: 'season', seriesId: it.id, kids: ui.kid.kids, season: se.season }, `${it.name} ${label.toLowerCase()}`); setTimeout(refresh, 600); } })),
+      ...eps.map((e) => epRow(it, e, E[e.id] || {}, pr['e-' + e.id], mon, watch, refresh, ui))));
   }
   $('#shBody').replaceChildren(...body);
 }
@@ -255,7 +285,7 @@ function monToggle(on, partial, label, fn) {
     title: label, 'aria-label': label, 'aria-pressed': on, onclick: fn });
 }
 
-function epRow(it, e, x, p, mon, watch, refresh) {
+function epRow(it, e, x, p, mon, watch, refresh, ui) {
   const bits = [];
   if (STATUS_TEXT[x.status]) bits.push(x.status === 'downloading' && x.progress ? `downloading ${Math.floor(x.progress * 100)}%` : STATUS_TEXT[x.status]);
   if (x.status === 'failed' && x.error) bits.push(x.error);
@@ -278,7 +308,7 @@ function epRow(it, e, x, p, mon, watch, refresh) {
       } }),
     el('button', { type: 'button', className: 'solid', textContent: '▶', title: x.playable ? 'Watch (downloaded copy)' : 'Watch', 'aria-label': 'Watch episode ' + e.num, onclick: () => watch(e) }),
     x.status === 'downloaded' || x.status === 'queued' || x.status === 'downloading' ? null
-      : el('button', { type: 'button', textContent: '⬇', 'aria-label': 'Download episode ' + e.num, onclick: () => { queue({ type: 'episode', seriesId: it.id, episodeId: e.id }, `${it.name} ${sxe(e)}`); setTimeout(refresh, 600); } }));
+      : el('button', { type: 'button', textContent: '⬇', 'aria-label': 'Download episode ' + e.num, onclick: () => { queue({ type: 'episode', seriesId: it.id, kids: ui.kid.kids, episodeId: e.id }, `${it.name} ${sxe(e)}`); setTimeout(refresh, 600); } }));
 }
 
 // Sonarr's "Add Series" choices: which episodes, new seasons, specials.
@@ -292,7 +322,7 @@ function monitorPanel(it, mon, ui, refresh) {
   const help = el('p', { className: 'muted', textContent: MONITOR_HELP[monSel.value] || '' });
   monSel.onchange = () => { help.textContent = MONITOR_HELP[monSel.value] || ''; };
   const save = async () => {
-    const body = { id: it.id, monitor: monSel.value, newSeasons: newSel.value, specials: spec.checked };
+    const body = { id: it.id, monitor: monSel.value, newSeasons: newSel.value, specials: spec.checked, kids: ui.kid.kids };
     try {
       const r = await api(mon ? '/api/shows/' + it.id : '/api/shows', { method: mon ? 'PUT' : 'POST', body });
       toast(`${mon ? 'Monitoring updated' : 'Now monitoring ' + it.name}${r.queued ? ` · ${r.queued} ${r.queued === 1 ? 'episode' : 'episodes'} queued` : ''}`);
