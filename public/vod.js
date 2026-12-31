@@ -83,7 +83,9 @@ async function loadLib(v, reset, keep) {
   clearTimeout(libPoll);
   const offset = reset || keep ? 0 : L.n;
   const limit = keep ? Math.max(L.n, PAGE) : PAGE;
-  const qs = `kind=${L.kind}&sort=${$(`#${v}Sort`).value}&cat=${encodeURIComponent($(`#${v}Cat`).value)}&q=${encodeURIComponent($(`#${v}Q`).value.trim())}&offset=${offset}&limit=${limit}`;
+  const words = $(`#${v}Q`).value.trim();
+  if (words !== L.words) { L.words = words; L.unfiltered = false; }
+  const qs = `kind=${L.kind}&sort=${$(`#${v}Sort`).value}&cat=${encodeURIComponent($(`#${v}Cat`).value)}&q=${encodeURIComponent(words)}&offset=${offset}&limit=${limit}${L.unfiltered ? '&unfiltered=1' : ''}`;
   let r;
   try { r = await api('/api/vod/items?' + qs); } catch (e) { $(`#${v}Note`).textContent = e.message; return; }
   if (tok !== L.tok) return;
@@ -92,7 +94,11 @@ async function loadLib(v, reset, keep) {
   r.items.forEach((it) => grid.append(libCard(v, it)));
   L.n = (reset || keep ? 0 : L.n) + r.items.length;
   $(`#${v}More`).hidden = L.n >= r.total;
-  if (!r.total) grid.replaceChildren(el('div', { className: 'empty' }, el('div', { className: 'big', textContent: r.checking ? 'checking titles…' : 'nothing found' })));
+  if (!r.total) {
+    const box = el('div', { className: 'empty' }, el('div', { className: 'big', textContent: r.checking ? 'checking titles…' : 'nothing found' }));
+    grid.replaceChildren(box);
+    if (words && !r.checking) emptySearch(v, words, r, box, () => tok === L.tok);
+  }
   let note = `${r.total} ${v === 'movies' ? (r.total === 1 ? 'movie' : 'movies') : (r.total === 1 ? 'show' : 'shows')}`;
   let poll = 0;
   if (r.checking) { note += ` · checking ${r.checking} more against TMDB (mainstream / parental filters)…`; poll = 4000; }
@@ -103,7 +109,28 @@ async function loadLib(v, reset, keep) {
     else if (bo.lastError) note += ' · box office lookup problem: ' + bo.lastError;
   }
   $(`#${v}Note`).textContent = note;
+  if (r.total && r.filtered) {
+    $(`#${v}Note`).append(` · ${r.filtered} more in hidden categories or left out by your region filter `, showFiltered(v, r.filtered));
+  }
   if (poll) libPoll = setTimeout(() => view === v && loadLib(v, false, true), poll);
+}
+
+const showFiltered = (v, n) => el('button', { type: 'button', textContent: n === 1 ? 'show it' : 'show them', onclick: () => { LIB[v].unfiltered = true; loadLib(v, true); } });
+
+// A search that lists nothing says why: matches the filters left out, or the title being on the other page.
+async function emptySearch(v, words, r, box, current) {
+  if (r.filtered) {
+    const one = r.filtered === 1;
+    box.append(el('p', { textContent: `${r.filtered} ${one ? 'match is' : 'matches are'} in a hidden category or left out by your region filter.` }),
+      showFiltered(v, r.filtered));
+  }
+  const other = v === 'movies' ? 'shows' : 'movies', name = other === 'movies' ? 'movies' : 'tv shows';
+  const o = await api(`/api/vod/items?kind=${LIB[other].kind}&limit=1&q=${encodeURIComponent(words)}`).catch(() => null);
+  if (!current()) return;
+  const n = o ? o.total + (o.filtered || 0) : 0;
+  if (n) box.append(el('p', { textContent: `${n} ${n === 1 ? 'match' : 'matches'} in ${name}.` }),
+    el('button', { type: 'button', textContent: `search ${name}`, onclick: () => { setView(other); searchLib(other, words); } }));
+  else if (!r.filtered) box.append(el('p', { textContent: 'Your provider does not list a title with that name.' }));
 }
 
 function libCard(v, it) {

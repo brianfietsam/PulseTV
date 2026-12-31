@@ -333,7 +333,9 @@ class Vod {
   }
 
   // locked: parental controls apply to this request.
-  async query({ kind, cat, q, sort, offset = 0, limit = 60, locked = false }) {
+  // unfiltered: a search also lists matches in hidden categories and other regions (never while locked).
+  // A search reports how many such matches it left out (filtered), so "nothing found" is never a mystery.
+  async query({ kind, cat, q, sort, offset = 0, limit = 60, locked = false, unfiltered = false }) {
     const d = await this.ensure(kind);
     const needle = (q || '').toLowerCase().trim();
     const loose = needle && norm(needle);   // "greys anatomy" finds "Grey's Anatomy", "60 minutes" finds "60.Minutes"
@@ -341,12 +343,26 @@ class Vod {
     const hidden = this.hidden(kind);   // an explicitly picked category is shown even if hidden
     const C = this.curator, isMovies = kind === 'movies';
     const list = [], waiting = [];
-    for (let i = 0; i < d.items.length; i++) {
-      const it = d.items[i];
-      if (cat ? it.cat !== cat : hidden.has(it.cat)) continue;
-      if (needle && !d.lower[i].includes(needle) && !(loose && d.normed[i].includes(loose))) continue;
-      const v = C ? C.verdict(kind, it, locked, undefined, { search: !!needle }) : 'ok';
-      if (v === 'ok') list.push(it); else if (v === 'pending') waiting.push(it);
+    let filtered = 0;
+    const collect = (matches) => {
+      for (let i = 0; i < d.items.length; i++) {
+        const it = d.items[i];
+        if ((cat && it.cat !== cat) || !matches(i)) continue;
+        if (needle && !locked && ((!cat && hidden.has(it.cat)) || (C && !C.prefilter(it, false)))) {
+          if (unfiltered) list.push(it); else filtered++;
+          continue;
+        }
+        if (!cat && hidden.has(it.cat)) continue;
+        const v = C ? C.verdict(kind, it, locked, undefined, { search: !!needle }) : 'ok';
+        if (v === 'ok') list.push(it); else if (v === 'pending') waiting.push(it);
+      }
+    };
+    collect((i) => !needle || d.lower[i].includes(needle) || (loose && d.normed[i].includes(loose)));
+    // Nothing has those words in its name: try titles that are part of what was typed ("elon musk" finds "Musk").
+    if (loose && !list.length && !waiting.length && !filtered) {
+      if (!d.titles) d.titles = d.items.map((i) => parseVodName(i.name).title);
+      const typed = ` ${loose} `;
+      collect((i) => d.titles[i].length > 2 && typed.includes(` ${d.titles[i]} `));
     }
     const gross = (it) => (isMovies ? this.meta.gross(it) : null);
     const cmp = {
@@ -366,7 +382,7 @@ class Vod {
     }));
     if (sort !== 'boxoffice' || !isMovies) this.meta.enqueue(kind, list.slice(offset, offset + limit));
     return {
-      total: list.length, items, checking: waiting.length,
+      total: list.length, items, checking: waiting.length, filtered,
       boxoffice: isMovies ? { enabled: this.meta.enabled(), pending: this.meta.unknown(kind, list), queued: this.meta.pending(), lastError: this.meta.stats.lastError } : undefined,
     };
   }

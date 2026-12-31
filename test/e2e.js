@@ -293,6 +293,22 @@ const ok = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1
   ok((await j('/api/vod/items?kind=movies&q=small.drama')).total === 1 && (await j('/api/vod/items?kind=series&q=SPACE%20SHOW')).total === 1, 'search ignores case and punctuation');
   ok((await j('/api/vod/items?kind=movies&q=no%20such%20title')).total === 0, 'search still finds nothing for a title the provider lacks');
 
+  // ---- a search explains itself: titles inside the typed words, and matches the filters left out ----
+  mock.vod.push({ stream_id: 151, name: 'EN - Musk (2026)', category_id: '10', container_extension: 'mp4' }, { stream_id: 152, name: 'FR - Le Grand Film (2015)', category_id: '10', container_extension: 'mp4' });
+  await post('/api/settings', { vodRegion: 'us' }, 'PUT');   // drops the cached library
+  const find = (q, more = '') => j(`/api/vod/items?kind=movies&q=${encodeURIComponent(q)}${more}`);
+  for (const q of ['musk', 'elon musk', 'the musk documentary']) { const r = await find(q); ok(r.total === 1 && r.items[0].name === 'Musk', `"${q}" finds Musk`); }
+  ok((await find('muskrat')).total === 0, 'only whole titles match inside the typed words');
+  const left = await find('grand film'), shown = await find('grand film', '&unfiltered=1');
+  ok(left.total === 0 && left.filtered === 1 && shown.total === 1, 'search counts matches the region filter left out, and shows them on request');
+  await post('/api/vod/categories/hidden', { kind: 'movies', hidden: ['Action'] }, 'PUT');
+  const hid = await find('musk');
+  ok(hid.total === 0 && hid.filtered === 1 && (await find('musk', '&unfiltered=1')).total === 1, 'search counts matches in hidden categories');
+  ok((await j('/api/vod/items?kind=movies&unfiltered=1')).items.every((m) => m.cat !== 'Action'), 'browsing without a search ignores unfiltered');
+  await post('/api/vod/categories/hidden', { kind: 'movies', hidden: [] }, 'PUT');
+  mock.vod.splice(mock.vod.findIndex((x) => x.stream_id === 151), 2);
+  await post('/api/settings', { vodRegion: 'us' }, 'PUT');
+
   // ---- Netflix-style home ----
   await j('/api/progress/m-100', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pos: 600, dur: 6000 }) });
   await j('/api/progress/e-502', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pos: 60, dur: 1200, show: '7', label: 'S1E2' }) });

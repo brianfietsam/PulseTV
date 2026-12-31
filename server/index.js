@@ -391,7 +391,7 @@ async function start({ dataDir, port, shell }) {
   }));
   app.get('/api/vod/items', wrap(async (req, res) => {
     res.json(await vod.query({ kind: kindOf(req), cat: req.query.cat, q: req.query.q, sort: req.query.sort,
-      offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 60, 200), locked: locked(req) }));
+      offset: +req.query.offset || 0, limit: Math.min(+req.query.limit || 60, 200), locked: locked(req), unfiltered: req.query.unfiltered === '1' }));
   }));
   // Opening or playing one title: only parental controls can block it.
   const seriesOk = async (req, id) => {
