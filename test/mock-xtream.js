@@ -178,7 +178,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
     if (u.pathname === '/tmdb/movie/604') return res.end(JSON.stringify({ id: 604, revenue: 12000000, vote_count: 150, original_language: 'en', production_countries: [{ iso_3166_1: 'US' }], ...usRating('R') }));
     if (u.pathname === '/tmdb/search/movie') return res.end(JSON.stringify({ results: [{ id: 604 }] }));
     if (u.pathname === '/tmdb/search/tv') return res.end(JSON.stringify({ results: [{ id: 701 }] }));
-    if (u.pathname === '/tmdb/tv/701') return res.end(JSON.stringify({ id: 701, name: 'Space Show', vote_count: 900, original_language: 'en', origin_country: ['US'], content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-PG' }] } }));
+    if (u.pathname === '/tmdb/tv/701') return res.end(JSON.stringify({ ...(/season\/2\b/.test(u.searchParams.get('append_to_response') || '') ? { 'season/2': { episodes: [{ episode_number: 1, air_date: '2022-02-08' }] } } : {}), id: 701, name: 'Space Show', vote_count: 900, original_language: 'en', origin_country: ['US'], content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-PG' }] } }));
     const MV = [{ id: 603, title: 'Big Blockbuster', release_date: '2003-05-01', original_language: 'en', poster_path: '/bb.jpg', backdrop_path: '/bbw.jpg', overview: 'A very big film.', vote_count: 12000, vote_average: 7.5 },
       { id: 604, title: 'Small Drama', release_date: '2010-02-01', original_language: 'en', poster_path: '/sd.jpg', vote_count: 150, vote_average: 8 },
       { id: 605, title: 'Not On Provider', release_date: '2020-01-01', original_language: 'en', vote_count: 5000, vote_average: 7 }];
