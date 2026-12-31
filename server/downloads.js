@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const shrink = require('./shrink');
+const { KIDS_MOVIES, KIDS_TV, kidsMovieDir, kidsTvDir } = require('./config');
 
 const safe = (s) => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 100) || 'untitled';
 const pad = (n) => String(n).padStart(2, '0');
@@ -14,7 +15,7 @@ const CONCURRENCY = 2;
 const KEEP_FINISHED = 500;
 const VIDEO = /\.(mp4|mkv|avi|mov|m4v|ts|webm)$/i;
 const SHRINK_PART = '.shrink.part';
-const TV = 'TV Shows';
+const MOVIES = 'Movies', TV = 'TV Shows';
 const ACTIVE = new Set(['queued', 'downloading', 'shrink-queued', 'shrinking']);
 const gb = (n) => (n / 1e9).toFixed(1) + ' GB';
 const asMp4 = (f) => f.replace(/\.[^.\\/]+$/, '') + '.mp4';
@@ -46,22 +47,36 @@ class Downloads {
   }
 
   // Movies live under the Download folder; TV shows under their own folder (blank = <Download folder>/TV Shows).
-  // Inside the app every file is named by a relative path; TV files always start with "TV Shows/".
+  // Titles saved as "kids" go to two folders of their own.
+  // Inside the app every file is named by a relative path; TV files always start with "TV Shows/", kids files with
+  // "Kids Movies/" or "Kids TV Shows/", wherever those folders really are.
   root() { return this.cfg.get().downloadDir; }
   tvRoot() { const c = this.cfg.get(); return (c.tvDir || '').trim() || path.join(c.downloadDir, TV); }
   targetBytes() { return (+this.cfg.get().shrinkGB || 0) * 1e9; }
   freeSpace() { return freeBytes(this.root()); }
   freeSpaceTv() { return freeBytes(this.tvRoot()); }
-  _tvRest(rel) { const r = String(rel || '').replace(/\\/g, '/'); return r.startsWith(TV + '/') ? r.slice(TV.length + 1) : null; }
+  // The folders that have their own prefix, then the Download folder itself (no prefix).
+  _roots() {
+    const c = this.cfg.get();
+    return [[TV, this.tvRoot()], [KIDS_TV, kidsTvDir(c)], [KIDS_MOVIES, kidsMovieDir(c)], ['', this.root()]]
+      .map(([name, dir]) => ({ pre: name && name + '/', dir: path.resolve(dir) }));
+  }
+  // The folder a file on disk is in: the innermost one when they are nested.
+  _rootOf(file) {
+    return this._roots().filter((r) => file.startsWith(r.dir + path.sep)).sort((a, b) => b.dir.length - a.dir.length)[0] || null;
+  }
+  // A relative name split into its own folder and the rest, or null when it is plainly under the Download folder.
+  _special(rel) {
+    const r = String(rel || '').replace(/\\/g, '/');
+    const root = this._roots().find((x) => x.pre && r.startsWith(x.pre));
+    return root ? { dir: root.dir, rest: r.slice(root.pre.length) } : null;
+  }
   // Where a new download with this relative name is written.
-  abs(rel) { const t = this._tvRest(rel); return t !== null ? path.join(this.tvRoot(), t) : path.join(this.root(), rel); }
-  // The relative name of a file on disk (or null when it is outside both folders).
+  abs(rel) { const s = this._special(rel); return s ? path.join(s.dir, s.rest) : path.join(this.root(), rel); }
+  // The relative name of a file on disk (or null when it is outside all of the folders).
   relOf(file) {
-    const f = path.resolve(file);
-    for (const [root, pre] of [[path.resolve(this.tvRoot()), TV + '/'], [path.resolve(this.root()), '']]) {
-      if (f.startsWith(root + path.sep)) return pre + path.relative(root, f).split(path.sep).join('/');
-    }
-    return null;
+    const f = path.resolve(file), root = this._rootOf(f);
+    return root ? root.pre + path.relative(root.dir, f).split(path.sep).join('/') : null;
   }
 
   save() {
@@ -74,26 +89,30 @@ class Downloads {
   }
 
   // ---- naming (Plex/Jellyfin friendly) ----
-  movieRel(m) {
+  movieRel(m, kids = false) {
     const t = safe(m.title || m.name) + (m.year ? ` (${m.year})` : '');
-    return path.join('Movies', `${t}.${m.ext}`);
+    return path.join(kids ? KIDS_MOVIES : MOVIES, `${t}.${m.ext}`);
   }
   // Settings → tv shows: naming like Sonarr's "Standard Episode Format", optional season folders.
-  episodeRel(show, season, e, c = this.cfg.get()) {
+  episodeRel(show, season, e, kids = false, c = this.cfg.get()) {
     const s = safe(show.name);
     const code = `S${pad(season)}E${pad(e.num)}`;
     const title = e.title && !/^s\d+e\d+/i.test(e.title) && e.title !== show.name ? safe(e.title) : '';
     const label = c.tvNaming === 'short' ? `${s} - ${code}`
       : c.tvNaming === 'episode' ? `${code}${title ? ' - ' + title : ''}`
         : `${s} - ${code}${title ? ' - ' + title : ''}`;
-    const parts = [TV, s];
+    const parts = [kids ? KIDS_TV : TV, s];
     if (c.tvSeasonFolders !== false) parts.push(+season === 0 ? 'Specials' : `Season ${pad(season)}`);
     return path.join(...parts, `${label}.${e.ext}`);
   }
-  // Every name this episode could have been saved under (the naming settings may have changed since).
+  // Every name this episode could have been saved under (the naming settings, or "kids", may have changed since).
   episodeRels(show, season, e) {
-    const out = new Set([this.episodeRel(show, season, e)]);
-    for (const tvNaming of ['standard', 'short', 'episode']) for (const tvSeasonFolders of [true, false]) out.add(this.episodeRel(show, season, e, { tvNaming, tvSeasonFolders }));
+    const out = new Set(), dir = path.join(KIDS_TV, safe(show.name));
+    const inKids = fs.existsSync(this.abs(dir)) || fs.existsSync(path.join(this.root(), dir));   // saves a dozen lookups per episode
+    for (const kids of inKids ? [false, true] : [false]) {
+      out.add(this.episodeRel(show, season, e, kids));
+      for (const tvNaming of ['standard', 'short', 'episode']) for (const tvSeasonFolders of [true, false]) out.add(this.episodeRel(show, season, e, kids, { tvNaming, tvSeasonFolders }));
+    }
     return [...out];
   }
 
@@ -101,12 +120,13 @@ class Downloads {
   _account() { const s = this.cfg.get().source; return crypto.createHash('sha1').update(`${s.type}|${s.server}|${s.username}`).digest('hex').slice(0, 12); }
 
   // ---- adding work ----
-  async addMovie(id) {
+  // kids: save it in the kids folder. alt is its name in the other folder: what is already there is not fetched twice.
+  async addMovie(id, { kids = false } = {}) {
     const m = await this.vod.movie(id);
-    return [this._add({ title: m.title || m.name, rel: this.movieRel(m), source: { type: 'movie', id: m.id, ext: m.ext } })];
+    return [this._add({ title: m.title || m.name, rel: this.movieRel(m, kids), alt: this.movieRel(m, !kids), source: { type: 'movie', id: m.id, ext: m.ext } })];
   }
 
-  async addEpisodes(seriesId, { season, episodeId, episodeIds, origin, show } = {}) {
+  async addEpisodes(seriesId, { season, episodeId, episodeIds, origin, show, kids = false } = {}) {
     show = show || await this.vod.series(seriesId);
     const only = episodeIds ? new Set(episodeIds.map(String)) : null;
     const out = [];
@@ -117,7 +137,7 @@ class Downloads {
         if (only && !only.has(e.id)) continue;
         out.push(this._add({
           title: `${show.name} S${pad(s.season)}E${pad(e.num)}${e.title ? ' ' + e.title : ''}`,
-          rel: this.episodeRel(show, s.season, e), source: { type: 'episode', id: e.id, ext: e.ext, seriesId: String(seriesId) }, origin,
+          rel: this.episodeRel(show, s.season, e, kids), alt: this.episodeRel(show, s.season, e, !kids), source: { type: 'episode', id: e.id, ext: e.ext, seriesId: String(seriesId) }, origin,
         }));
       }
     }
@@ -129,14 +149,20 @@ class Downloads {
     return { id: crypto.randomBytes(4).toString('hex'), status: 'queued', bytes: 0, total: 0, error: '', note: '', progress: 0, at: Date.now(), ...fields };
   }
 
-  _add({ title, rel, source, origin }) {
-    const file = this.abs(rel);
-    const dup = this.jobs.find((j) => j.file === file && ACTIVE.has(j.status));
+  _add({ title, rel, alt, source, origin }) {
+    const file = this.abs(rel), files = alt ? [file, this.abs(alt)] : [file];
+    const dup = this.jobs.find((j) => files.includes(j.file) && ACTIVE.has(j.status));
     if (dup) return this.pub(dup);
-    this.jobs = this.jobs.filter((j) => !(j.file === file && j.status === 'failed'));   // asking again replaces the failed attempt
+    this.jobs = this.jobs.filter((j) => !(files.includes(j.file) && j.status === 'failed'));   // asking again replaces the failed attempt
     const job = this._job({ title, rel, file, source, account: this._account(), ...(origin ? { origin } : {}) });
-    const have = [file, asMp4(file)].find((f) => fs.existsSync(f));      // a shrunk copy ends in .mp4
-    if (have) Object.assign(job, { status: 'done', note: 'already downloaded', bytes: sizeOf(have) });
+    const have = files.flatMap((f) => [f, asMp4(f)]).find((f) => fs.existsSync(f));      // a shrunk copy ends in .mp4
+    if (have) {
+      Object.assign(job, { status: 'done', note: 'already downloaded', bytes: sizeOf(have) });
+      if (have !== file && have !== asMp4(file)) {
+        job.file = have; job.rel = this.relOf(have) || alt;
+        job.note += ` in ${job.rel.split(/[\\/]/)[0]}`;
+      }
+    }
     this.jobs.unshift(job);
     this.save();
     this._pump();
@@ -326,18 +352,21 @@ class Downloads {
 
   // ---- files on disk ----
   _walk(fn) {
-    const tv = path.resolve(this.tvRoot());
+    const roots = this._roots(), own = new Set(roots.map((r) => r.dir)), seen = new Set();
     const walk = (root, pre, dir, depth) => {
       let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of ents) {
         const p = path.join(dir, e.name);
-        if (e.isDirectory()) { if (depth < 5 && path.resolve(p) !== tv) walk(root, pre, p, depth + 1); continue; }
+        if (e.isDirectory()) { if (depth < 5 && !own.has(path.resolve(p))) walk(root, pre, p, depth + 1); continue; }
         let st; try { st = fs.statSync(p); } catch { continue; }
         fn(p, pre + path.relative(root, p).split(path.sep).join('/'), e.name, st);
       }
     };
-    walk(this.root(), '', this.root(), 0);
-    walk(this.tvRoot(), TV + '/', this.tvRoot(), 1);
+    for (const r of roots) {
+      if (seen.has(r.dir)) continue;       // two of them can be the same folder
+      seen.add(r.dir);
+      walk(r.dir, r.pre, r.dir, r.pre ? 1 : 0);
+    }
   }
 
   files() {
@@ -369,15 +398,16 @@ class Downloads {
     const wanted = this.relOf(part.slice(0, -5));
     const [top, showName] = wanted.split('/');
     const found = [];
-    if (top === 'Movies') {
+    const kids = top === KIDS_MOVIES || top === KIDS_TV;
+    if (top === MOVIES || top === KIDS_MOVIES) {
       const lib = await this.vod.ensure('movies');
-      for (const m of lib.items) if (this.movieRel(m).split(path.sep).join('/') === wanted) found.push({ title: m.title || m.name, source: { type: 'movie', id: m.id, ext: m.ext } });
-    } else if (top === 'TV Shows') {
+      for (const m of lib.items) if (this.movieRel(m, kids).split(path.sep).join('/') === wanted) found.push({ title: m.title || m.name, source: { type: 'movie', id: m.id, ext: m.ext } });
+    } else if (top === TV || top === KIDS_TV) {
       const lib = await this.vod.ensure('series');
       for (const s of lib.items.filter((x) => safe(x.title || x.name) === showName).slice(0, 5)) {
         const show = await this.vod.series(s.id);
         for (const season of show.seasons) for (const e of season.episodes) {
-          if (this.episodeRel(show, season.season, e).split(path.sep).join('/') === wanted) found.push({ title: `${show.name} S${pad(season.season)}E${pad(e.num)}`, source: { type: 'episode', id: e.id, ext: e.ext, seriesId: s.id } });
+          if (this.episodeRel(show, season.season, e, kids).split(path.sep).join('/') === wanted) found.push({ title: `${show.name} S${pad(season.season)}E${pad(e.num)}`, source: { type: 'episode', id: e.id, ext: e.ext, seriesId: s.id } });
         }
       }
     }
@@ -387,10 +417,10 @@ class Downloads {
   }
 
   // Resolve a client-supplied relative path, refusing anything outside the download folder.
-  // "TV Shows/..." is looked up in the TV folder first, then (files from before it was moved) under the Download folder.
+  // "TV Shows/..." (and the kids folders) is looked up in its own folder first, then (files from before it was moved) under the Download folder.
   resolve(rel) {
-    const t = this._tvRest(rel);
-    const tries = t !== null ? [[this.tvRoot(), t], [this.root(), String(rel)]] : [[this.root(), String(rel || '')]];
+    const s = this._special(rel);
+    const tries = s ? [[s.dir, s.rest], [this.root(), String(rel)]] : [[this.root(), String(rel || '')]];
     for (const [r, sub] of tries) {
       const root = path.resolve(r), f = path.resolve(root, sub);
       if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return f;
@@ -407,8 +437,8 @@ class Downloads {
     this.forget(f);
     fs.unlinkSync(f);
     // prune now-empty show/season folders
-    const root = [path.resolve(this.tvRoot()), path.resolve(this.root())].find((r) => f.startsWith(r + path.sep));
-    for (let d = path.dirname(f); root && d.startsWith(root + path.sep); d = path.dirname(d)) {
+    const root = this._rootOf(f);
+    for (let d = path.dirname(f); root && d.startsWith(root.dir + path.sep); d = path.dirname(d)) {
       try { fs.rmdirSync(d); } catch { break; }
     }
     return true;

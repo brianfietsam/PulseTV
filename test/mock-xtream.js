@@ -61,6 +61,12 @@ function tmdb(u, req, res) {
     if (mv.digital) rd.push({ type: 4, release_date: new Date(mv.digital).toISOString(), certification: '' });
     return res.end(JSON.stringify({ id: mv.id, results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, release_date: '2001-01-01T00:00:00.000Z' }] }, { iso_3166_1: 'US', release_dates: rd }] }));
   }
+  // Only reachable by id, so the lists above keep their counts: a G-rated family cartoon.
+  if (p === '/movie/504' || p === '/movie/504/release_dates') {
+    const us = [{ iso_3166_1: 'US', release_dates: [{ type: 3, release_date: '2020-06-01T00:00:00.000Z', certification: 'G' }] }];
+    return res.end(JSON.stringify(p.endsWith('dates') ? { id: 504, results: us } : { ...brief({ id: 504, title: 'Cartoon Time', release_date: '2020-06-01', popularity: 5 }), ...DETAILS,
+      genres: [{ id: 16, name: 'Animation' }, { id: 10751, name: 'Family' }], release_dates: { results: us } }));
+  }
   // TV discovery: "Space Show" is on the provider (matched by title + year), "Other Show" is not.
   const now = Date.now();
   const tv = [{ id: 701, name: 'Space Show', original_name: 'Space Show', first_air_date: '2021-03-01', popularity: 300, vote_count: 50, vote_average: 8.2, poster_path: '/s.jpg', overview: 'Space, on TV.' },

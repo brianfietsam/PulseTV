@@ -366,6 +366,12 @@ h2.sub{font:600 1.1rem/1.2 var(--f-body);margin:18px 0 8px}
 #shTagline:empty,#shPlot:empty,#shActions:empty,#shFacts:empty,#shBody:empty{display:none}
 #shActions{display:flex;gap:8px;flex-wrap:wrap}
 #shActions button.on{background:var(--schedbg);box-shadow:inset 0 0 0 1px var(--accent)}
+#shKids:empty{display:none}
+.kidpick{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.kidpick>span{color:var(--ink2);font-size:.875rem}
+.kidpick button.on{background:var(--schedbg);box-shadow:inset 0 0 0 1px var(--accent)}
+.kidpick small{flex-basis:100%;font-size:.8125rem}
+.kidpick[hidden]{display:none}
 #shPlot{color:var(--ink);line-height:1.5}
 #shFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0;font-size:.9rem}
 #shFacts dt{color:var(--ink2)}

@@ -1,6 +1,7 @@
 'use strict';
 // Xtream VOD: movie + TV-series catalogs, series episode lists, stream URLs, TMDB facts (box office, votes, countries,
 // US rating) used by the region / mainstream / parental filters (server/curate.js), and matching the movie library against TMDB movies for the release lists and watchlist.
+const { audienceOf } = require('./audience');
 const fs = require('fs');
 const path = require('path');
 
@@ -184,10 +185,11 @@ class Meta {
   }
 
   // TMDB facts by TMDB id (cached for a month). null when TMDB has no such title.
-  async details(kind, tid) {
+  // genres: facts saved before 2.8.0 have no genres; ask again for this one title when they are needed.
+  async details(kind, tid, { genres = false } = {}) {
     const type = Meta.type(kind), ik = type + ':' + tid;
     const hit = this.info[ik];
-    if (this._infoFresh(hit, type)) return hit;
+    if (this._infoFresh(hit, type) && !(genres && !hit.gen)) return hit;
     const d = await this.tmdb.find(`/${type}/${encodeURIComponent(tid)}`, { append_to_response: type === 'tv' ? 'content_ratings' : 'release_dates' });
     if (!d) { delete this.info[ik]; return null; }
     let cert = '';
@@ -201,6 +203,7 @@ class Meta {
     }
     const cc = [...new Set([...(d.origin_country || []), ...((d.production_countries || []).map((c) => c.iso_3166_1))].filter(Boolean))];
     const v = { rev: num(d.revenue), votes: num(d.vote_count), pop: Math.round(num(d.popularity)), lang: d.original_language || '', cc,
+      gen: (d.genres || []).map((g) => g && g.id).filter(Boolean),
       cert: String(cert).trim().toUpperCase(), adult: !!d.adult, poster: d.poster_path || '', backdrop: d.backdrop_path || '',
       overview: String(d.overview || '').slice(0, 400), at: Date.now() };
     if (type === 'tv') {
@@ -212,6 +215,16 @@ class Meta {
     this.info[ik] = v;
     this._save();
     return v;
+  }
+
+  // Who a provider title is for (server/audience.js). Never fails: without TMDB the provider's category decides.
+  async audience(kind, item) {
+    let m = null;
+    if (this.enabled()) {
+      m = await this.lookupNow(kind, item).catch(() => null);
+      if (m && !m.gen) m = await this.details(kind, this.ids[Meta.key(kind, item.id)].t, { genres: true }).catch(() => m);
+    }
+    return audienceOf({ kind, cat: item.cat, ...(m ? { cert: m.cert, genres: m.gen, adult: m.adult } : {}) });
   }
 
   _save() {

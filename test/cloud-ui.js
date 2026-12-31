@@ -281,6 +281,41 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.click('#moviesGrid button:has-text("show it")');
   await page.waitForSelector('#moviesGrid .card:has-text("Big Blockbuster")', { timeout: 30000 });
   ok(true, 'movie search offers a match hidden by the filters');
+
+  // kids: suggested from the rating, switchable, and saved in its own folder
+  {
+    const shot = async (name) => { if (process.env.SHOT_DIR) await page.locator('#sheet .sh-in').screenshot({ path: path.join(process.env.SHOT_DIR, name + '.png') }); };
+    const picked = (t) => page.waitForSelector(`#shKids button[aria-pressed="true"]:text-is("${t}")`, { timeout: 30000 });
+    const sees = (re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('#shKids small')?.textContent), re, { timeout: 30000 });
+    await page.click('#moviesGrid .card:has-text("Big Blockbuster")');
+    await sees('Rated PG-13, for teens'); await picked('Movies');
+    await page.click('#shKids button:text-is("Kids Movies")');
+    await picked('Kids Movies'); await shot('kids-movie');
+    await page.click('#shActions button:has-text("download")');
+    const kidFile = path.join(tmp, 'media', 'Kids Movies', 'Big Blockbuster (2003).mp4');
+    for (let i = 0; i < 60 && !fs.existsSync(kidFile); i++) await page.waitForTimeout(250);
+    ok(fs.existsSync(kidFile), 'movie sheet: age rating shown, choosing Kids Movies saves it there');
+
+    await page.evaluate(() => openShowSheet({ id: '7', name: 'Space Show', year: 2021 }));
+    await sees('Rated TV-PG'); await picked('TV Shows'); await shot('kids-show');
+    await page.click('#shKids button:text-is("Kids TV Shows")');
+    await page.click('#shActions button:has-text("monitor")');
+    await page.selectOption('.monpanel select[aria-label="Monitor"]', 'future');
+    await page.click('.monpanel button:has-text("start monitoring")');
+    await page.waitForSelector('#shActions .mon.on', { timeout: 30000 });
+    ok((await (await fetch(`http://127.0.0.1:${port}/api/shows`)).json()).items[0].kids === true, 'show sheet: monitoring saves the kids choice');
+    await page.click('#shKids button:text-is("TV Shows")');
+    await page.waitForFunction(() => /will be saved in TV Shows/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
+    ok((await (await fetch(`http://127.0.0.1:${port}/api/shows`)).json()).items[0].kids === false, 'show sheet: switching a monitored show applies at once');
+    await fetch(`http://127.0.0.1:${port}/api/shows/7`, { method: 'DELETE' });
+
+    await page.evaluate(() => openRelease({ id: 603, title: 'Big Blockbuster', overview: 'x' }));
+    await picked('Movies');
+    await page.click('#shKids button:text-is("Kids Movies")');
+    await page.setViewportSize({ width: 390, height: 780 }); await shot('kids-release-phone'); await page.setViewportSize({ width: 1280, height: 800 });
+    await page.click('#shClose');
+    ok(true, 'release sheet: kids choice offered');
+  }
   await local('/api/vod/categories/hidden', { kind: 'movies', hidden: [] });
   await page.fill('#moviesQ', '');
   await page.click('#mvLists [data-list="home"]');
