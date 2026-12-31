@@ -1,6 +1,6 @@
 {
   "name": "primetv",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "PrimeTV Server - records and serves your IPTV, controlled from the PrimeTV web app",
   "main": "electron/main.js",
   "scripts": {
