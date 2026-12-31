@@ -253,6 +253,25 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.fill('#showsQ', '');
   await page.setViewportSize({ width: 1280, height: 800 });
 
+  // ---- a search that finds nothing says why ----
+  await page.click('#pivot [data-view="movies"]');
+  await page.click('#mvLists [data-list="library"]');
+  await page.fill('#moviesQ', 'space show');
+  await page.click('#moviesGrid button:has-text("search tv shows")', { timeout: 30000 });
+  await page.waitForFunction(() => /Space Show/.test(document.querySelector('#showsGrid').textContent), null, { timeout: 30000 });
+  ok(await page.isVisible('#view-shows'), 'movie search points to a match on the tv shows page');
+  await local('/api/vod/categories/hidden', { kind: 'movies', hidden: ['Action'] });
+  await page.click('#pivot [data-view="movies"]');
+  await page.fill('#moviesQ', 'blockbuster');
+  await page.waitForSelector('#moviesGrid button:has-text("show it")', { timeout: 30000 });
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'search-filtered.png') });
+  await page.click('#moviesGrid button:has-text("show it")');
+  await page.waitForSelector('#moviesGrid .card:has-text("Big Blockbuster")', { timeout: 30000 });
+  ok(true, 'movie search offers a match hidden by the filters');
+  await local('/api/vod/categories/hidden', { kind: 'movies', hidden: [] });
+  await page.fill('#moviesQ', '');
+  await page.click('#mvLists [data-list="home"]');
+
   ok((await local('/api/parental', { enabled: true, newPin: '2468', level: 'little' })).enabled, 'parental controls turned on (little kids)');
   await page.reload();
   await page.waitForSelector('#cloud', { state: 'hidden', timeout: 30000 });
