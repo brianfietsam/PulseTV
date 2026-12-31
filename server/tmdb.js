@@ -77,13 +77,15 @@ class Tmdb {
     this.saveTimer.unref();
   }
 
+  // Release dates and the facts that say how big a movie is.
   // Earliest release of each type in the configured region (falls back to the US, then any country).
   async releaseDates(id) {
     const region = this.region();
     const k = `${id}:${region}`;
     const hit = this.dates.get(k);
-    if (hit && Date.now() - hit.at < DATES_TTL) return hit;
-    const j = await this._get(`/movie/${id}/release_dates`);
+    if (hit && Date.now() - hit.at < DATES_TTL && hit.studios) return hit;   // entries saved before 2.11.0 have no studios
+    const m = await this._get(`/movie/${id}`, { append_to_response: 'release_dates' });
+    const j = m.release_dates || {};
     const pick = (cc) => (j.results || []).find((r) => r.iso_3166_1 === cc);
     const rows = (pick(region) || pick('US') || { release_dates: [] }).release_dates || [];
     const first = (...types) => {
@@ -96,6 +98,10 @@ class Tmdb {
       digital: first(RT.digital),
       physical: first(RT.physical),
       certification: (rows.find((r) => r.certification) || {}).certification || '',
+      // What the release filter reads (server/releasefilter.js).
+      studios: (m.production_companies || []).map((c) => c.name).filter(Boolean),
+      cc: [...new Set([...(m.origin_country || []), ...(m.production_countries || []).map((c) => c.iso_3166_1)].filter(Boolean))],
+      lang: m.original_language || '', budget: m.budget || 0, votes: m.vote_count || 0, franchise: !!m.belongs_to_collection,
     };
     this.dates.set(k, out);
     this._scheduleSave();
@@ -159,7 +165,7 @@ class Tmdb {
       raw = await this._discover({ with_release_type: `${RT.limited}|${RT.theatrical}`, 'release_date.gte': ymd(now - 50 * DAY), 'release_date.lte': ymd(now) }, 2);
     } else if (kind === 'upcoming') {
       // "Major": popularity-ranked, with a vote/popularity floor to drop tiny releases.
-      raw = (await this._discover({ with_release_type: `${RT.limited}|${RT.theatrical}`, 'release_date.gte': ymd(now + DAY), 'release_date.lte': ymd(now + 180 * DAY) }, 3))
+      raw = (await this._discover({ with_release_type: `${RT.limited}|${RT.theatrical}`, 'release_date.gte': ymd(now + DAY), 'release_date.lte': ymd(now + 180 * DAY) }, 5))
         .filter((m, idx) => idx < 20 || (m.popularity || 0) >= 5);
     } else if (kind === 'streaming') {
       raw = await this._discover({ with_release_type: String(RT.digital), 'release_date.gte': ymd(now - 30 * DAY), 'release_date.lte': ymd(now + 90 * DAY) }, 3);

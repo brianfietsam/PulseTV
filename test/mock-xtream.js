@@ -22,13 +22,16 @@ const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
 const FILE_SIZE = 3 * 1024 * 1024;
 const fileByte = (i) => (i * 31 + 7) & 255;   // deterministic movie bytes so the test can verify the download
 
-// Fake TMDB catalogue: one upcoming theatrical release, one in theaters (streaming soon), one already streaming.
+// Fake TMDB catalogue: one upcoming theatrical release, one in theaters (streaming soon), one already streaming,
+// plus a smaller US studio's movie and a foreign one that the release filter leaves out.
 function tmdbMovies() {
   const now = Date.now();
   return [
     { id: 501, title: 'Future Film', theatrical: now + 20 * DAY, digital: null, popularity: 80 },
     { id: 502, title: 'Now Showing', theatrical: now - 10 * DAY, digital: now + 25 * DAY, popularity: 60 },
     { id: 503, title: 'Streamer', theatrical: now - 60 * DAY, digital: now - 5 * DAY, popularity: 40 },
+    { id: 506, title: 'Corp Sword', theatrical: now + 36 * DAY, digital: null, popularity: 30, studios: ['87Eleven', 'Lionsgate'] },
+    { id: 505, title: 'Kino', theatrical: now + 40 * DAY, digital: null, popularity: 20, studios: ['Petit Films'], cc: 'FR', lang: 'fr' },
   ].map((m) => ({ ...m, release_date: ymd(m.theatrical), year: new Date(m.theatrical).getUTCFullYear() }));
 }
 
@@ -53,13 +56,11 @@ function tmdb(u, req, res) {
     const q = (u.searchParams.get('query') || '').toLowerCase();
     return res.end(JSON.stringify({ page: 1, total_pages: 1, results: all.filter((m) => m.title.toLowerCase().includes(q)).map(brief) }));
   }
-  let m = /^\/movie\/(\d+)\/release_dates$/.exec(p);
-  if (m) {
-    const mv = all.find((x) => x.id === +m[1]);
-    if (!mv) { res.statusCode = 404; return res.end('{}'); }
+  const facts = (mv) => ({ original_language: mv.lang || 'en', origin_country: [mv.cc || 'US'], production_companies: (mv.studios || ['Universal Pictures']).map((name) => ({ name })), budget: 0 });
+  const releaseDates = (mv) => {
     const rd = [{ type: 3, release_date: new Date(mv.theatrical).toISOString(), certification: 'PG-13' }];
     if (mv.digital) rd.push({ type: 4, release_date: new Date(mv.digital).toISOString(), certification: '' });
-    return res.end(JSON.stringify({ id: mv.id, results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, release_date: '2001-01-01T00:00:00.000Z' }] }, { iso_3166_1: 'US', release_dates: rd }] }));
+    return { results: [{ iso_3166_1: 'GB', release_dates: [{ type: 3, release_date: '2001-01-01T00:00:00.000Z' }] }, { iso_3166_1: 'US', release_dates: rd }] };
   }
   // Only reachable by id, so the lists above keep their counts: a G-rated family cartoon.
   if (p === '/movie/504' || p === '/movie/504/release_dates') {
@@ -80,11 +81,11 @@ function tmdb(u, req, res) {
       last_episode_to_air: { season_number: 2, episode_number: 1, name: 'Return', air_date: ymd(now - 3 * DAY) },
       next_episode_to_air: { season_number: 2, episode_number: 2, name: 'Drift', air_date: ymd(now + 4 * DAY) } }));
   }
-  m = /^\/movie\/(\d+)$/.exec(p);
+  const m = /^\/movie\/(\d+)$/.exec(p);
   if (m) {
     const mv = all.find((x) => x.id === +m[1]);
     if (!mv) { res.statusCode = 404; return res.end('{}'); }
-    return res.end(JSON.stringify({ ...brief(mv), ...DETAILS }));
+    return res.end(JSON.stringify({ ...brief(mv), ...facts(mv), release_dates: releaseDates(mv), ...DETAILS }));
   }
   res.statusCode = 404; res.end('{}');
 }

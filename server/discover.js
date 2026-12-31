@@ -207,9 +207,10 @@ const MOVIE_SORTS = {
 // The movies counterpart. Trending, popular and new list what the provider carries, like the shows do; in theaters,
 // streaming and coming soon also list movies it does not have yet, so they can be put on the watchlist.
 class MovieDiscover extends TvDiscover {
-  constructor({ tmdb, vod, watchlist, dataDir }) {
+  // releaseShown(tmdbId): does the release filter (server/releasefilter.js) let this movie into the release lists?
+  constructor({ tmdb, vod, watchlist, dataDir, releaseShown = async () => true }) {
     super({ tmdb, vod, dataDir });
-    this.watchlist = watchlist;
+    this.watchlist = watchlist; this.releaseShown = releaseShown;
   }
 
   async _candidates() {
@@ -266,7 +267,7 @@ class MovieDiscover extends TvDiscover {
 
   invalidate() { super.invalidate(); this.idx = null; }
 
-  async list({ filter, sort, locked = false } = {}) {
+  async list({ filter, sort, locked = false, unfiltered = false } = {}) {
     filter = MOVIE_FILTERS.includes(filter) ? filter : 'all';
     const cmp = MOVIE_SORTS[sort] || MOVIE_SORTS.popularity;
     const [cand, lib] = await Promise.all([this._candidates(), this.vod.ensure('movies')]);
@@ -285,13 +286,17 @@ class MovieDiscover extends TvDiscover {
     let n = 0;
     await Promise.all(Array.from({ length: 8 }, async () => { while (n < have.length) { const { s } = have[n++]; await meta.details('movies', s.id).catch(() => null); } }));
 
-    const all = found.map(({ s, p }) => {
+    const isRelease = (s) => Object.keys(RELEASE_LISTS).some((t) => s.tags[t]);
+    const shown = await Promise.all(found.map(({ s }) => unfiltered || !isRelease(s) || this.releaseShown(s.id)));
+
+    const all = found.map(({ s, p }, i) => {
       const release = s.theatrical || dateOf(s.first);
-      const listed = Object.keys(RELEASE_LISTS).some((t) => s.tags[t]);
+      const listed = isRelease(s);
       const w = this.watchlist.get(s.id);
       return {
         ok: !!p && C.verdict('movies', p, locked) === 'ok',
-        // Too new for the vote counts the mainstream filter reads, so release lists only answer to parental controls.
+        // Too new for the vote counts the mainstream filter reads: release lists answer to parental controls and the release filter.
+        big: shown[i],
         listed: listed && (p ? !locked || C.verdict('movies', p, true) === 'ok' : C.certAllowed(s.cert, locked)),
         tmdbId: s.id, name: s.name, year: yearOf(s.first) || (p && p.year) || 0, poster: s.poster || (p && p.logo) || '', overview: s.overview,
         popularity: Math.round(s.popularity), rating: s.rating, release, theatrical: s.theatrical || null, digital: s.digital || null, digitalEstimate: s.digitalEstimate || null,
@@ -303,11 +308,12 @@ class MovieDiscover extends TvDiscover {
     });
     const keep = {
       all: (x) => x.ok, trending: (x) => x.ok && !!x.trending, popular: (x) => x.ok && !!x.popularRank, new: (x) => x.ok && x.isNew,
-      theaters: (x) => x.listed && x.theaters, streaming: (x) => x.listed && x.streaming, soon: (x) => x.listed && x.soon,
+      theaters: (x) => x.listed && x.big && x.theaters, streaming: (x) => x.listed && x.big && x.streaming, soon: (x) => x.listed && x.big && x.soon,
     };
     const counts = Object.fromEntries(MOVIE_FILTERS.map((f) => [f, all.filter(keep[f]).length]));
-    const items = all.filter(keep[filter]).sort(cmp).map(({ ok, listed: _, ...x }) => x);
-    return { kind: 'movies', items, counts, filter, region: this.tmdb.region(), updated: cand.at, checked: cand.shows.length };
+    const items = all.filter(keep[filter]).sort(cmp).map(({ ok, listed: _, big, ...x }) => x);
+    const hidden = filter in RELEASE_LISTS ? all.filter((x) => x.listed && !x.big && x[filter]).length : 0;
+    return { kind: 'movies', items, counts, hidden, filter, region: this.tmdb.region(), updated: cand.at, checked: cand.shows.length };
   }
 }
 

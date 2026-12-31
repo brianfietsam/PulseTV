@@ -87,7 +87,7 @@ async function loadDiscover(kind = 'series') {
   $d('Note').textContent = 'Checking what’s popular right now and matching it to your provider… (the first time takes a little while)';
   let r;
   try {
-    r = await api(`/api/vod/discover?kind=${kind}&filter=${D.filter}&sort=${$d('Sort').value}`);
+    r = await api(`/api/vod/discover?kind=${kind}&filter=${D.filter}&sort=${$d('Sort').value}${D.all ? '&unfiltered=1' : ''}`);
     if (kind === 'movies' && !r.needsKey && r.kind !== 'movies') throw new Error('Discover for movies needs the latest PrimeTV Server. It updates itself when nobody is watching.');
   } catch (e) { if (tok === D.tok) { $d('Note').textContent = ''; $d('Grid').replaceChildren(el('p', { className: 'err', textContent: e.message })); } return; }
   if (tok !== D.tok) return;
@@ -105,6 +105,11 @@ async function loadDiscover(kind = 'series') {
   const have = r.items.filter((x) => x.provider).length;
   $d('Note').textContent = D.anywhere.includes(r.filter) ? `${D.label[r.filter]} · ${r.items.length} movies, ${have} on your provider`
     : `${D.label[r.filter]} · ${r.items.length} on your provider · from ${r.checked} ${D.word} TMDB lists right now`;
+  // Release lists leave out smaller and foreign movies (Settings → movies & tv shows); this shows them for now.
+  if (r.hidden || (D.all && D.anywhere.includes(r.filter))) {
+    $d('Note').append(D.all ? ' · showing everything ' : ` · ${r.hidden} smaller or foreign hidden `,
+      el('button', { type: 'button', className: 'relall', textContent: D.all ? 'hide smaller and foreign' : 'show all', onclick: () => { D.all = !D.all; loadDiscover(kind); } }));
+  }
   $d('Grid').replaceChildren(...(r.items.length ? r.items.map(D.card)
     : [el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'nothing here right now' }),
       el('p', { textContent: `None of these ${D.word} are on your provider (or they are in categories you hid).` }))]));
