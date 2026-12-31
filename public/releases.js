@@ -201,7 +201,7 @@ $('#wCheck').onclick = async () => {
 
 /* ---------- the movies page: home / browse all / discover / my movies ---------- */
 let mvTab = prefs.get('movies.tab2', 'home');
-// Tabs of versions before 2.9.0: the release lists are filters of Discover now, the watchlist is My movies.
+// Tabs of versions before 2.10.0: the release lists are filters of Discover now, the watchlist is My movies.
 if (['upcoming', 'theaters', 'streaming'].includes(mvTab)) mvTab = 'discover';
 if (mvTab === 'watchlist') mvTab = 'mine';
 const mineShown = () => view === 'movies' && mvTab === 'mine';
