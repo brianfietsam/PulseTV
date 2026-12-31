@@ -429,6 +429,14 @@ class Downloads {
   }
 
   // The newest queue entry for a file, if any.
+  // Is a movie saved, on its way or failed? For its info panel, like the episodes of a show.
+  movieState(m) {
+    const job = this.jobs.find((j) => j.source && j.source.type === 'movie' && String(j.source.id) === String(m.id) && j.account === this._account());
+    const file = [...new Set([job && job.file, this.abs(this.movieRel(m)), this.abs(this.movieRel(m, true))].filter(Boolean))].flatMap((f) => [f, asMp4(f)]).find((f) => fs.existsSync(f));
+    if (job && ['queued', 'downloading'].includes(job.status)) return { status: job.status, progress: job.total ? job.bytes / job.total : 0 };
+    if (file) { const rel = this.relOf(file); return { status: 'downloaded', file: rel, playable: !!rel && /\.(mp4|m4v|webm)$/i.test(rel) }; }
+    return job && job.status === 'failed' ? { status: 'failed', error: job.error } : { status: '' };
+  }
   jobFor(file) { return this.jobs.find((j) => j.file === file) || null; }
 
   remove(rel) {

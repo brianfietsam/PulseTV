@@ -14,7 +14,7 @@ const { Epg } = require('./epg');
 const { Downloads } = require('./downloads');
 const { findFfmpeg, listEncoders } = require('./ffmpeg');
 const { Tmdb } = require('./tmdb');
-const { TvDiscover } = require('./discover');
+const { TvDiscover, MovieDiscover } = require('./discover');
 const { Vod, findMatch } = require('./vod');
 const { Curator, isAdultName, REGIONS, MAINSTREAM } = require('./curate');
 const { audienceOf } = require('./audience');
@@ -56,6 +56,7 @@ async function start({ dataDir, port, shell }) {
   const discover = new TvDiscover({ tmdb, vod, dataDir });
   const downloads = new Downloads({ cfg, vod, dataDir, getFfmpeg });
   const watchlist = new Watchlist({ cfg, dataDir, tmdb, vod, sources });
+  const movieDiscover = new MovieDiscover({ tmdb, vod, watchlist, dataDir });
   const shows = new Shows({ cfg, dataDir, vod, downloads });
   const progress = new Progress(dataDir);
   const curator = new Curator({ cfg, meta: vod.meta });
@@ -388,7 +389,7 @@ async function start({ dataDir, port, shell }) {
   app.put('/api/vod/categories/hidden', admin, (req, res) => res.json({ hidden: vod.setHidden(req.body.kind === 'series' ? 'series' : 'movies', req.body.hidden) }));
   app.get('/api/vod/discover', wrap(async (req, res) => {
     if (!tmdb.configured()) return res.json({ needsKey: true, items: [] });
-    res.json(await discover.list({ filter: req.query.filter, sort: req.query.sort, locked: locked(req) }));
+    res.json(await (kindOf(req) === 'movies' && req.query.kind ? movieDiscover : discover).list({ filter: req.query.filter, sort: req.query.sort, locked: locked(req) }));
   }));
   app.get('/api/vod/items', wrap(async (req, res) => {
     res.json(await vod.query({ kind: kindOf(req), cat: req.query.cat, q: req.query.q, sort: req.query.sort,
@@ -402,7 +403,7 @@ async function start({ dataDir, port, shell }) {
   };
   app.get('/api/vod/movie/:id', wrap(async (req, res) => {
     if (locked(req) && !await curator.playable('movies', await vod.movie(req.params.id), true)) return blocked(res);
-    res.json(await vod.movieInfo(req.params.id));
+    res.json({ ...await vod.movieInfo(req.params.id), download: downloads.movieState(await vod.movie(req.params.id)) });
   }));
   app.get('/api/vod/series/:id', wrap(async (req, res) => {
     if (!await seriesOk(req, req.params.id)) return blocked(res);
@@ -414,6 +415,7 @@ async function start({ dataDir, port, shell }) {
   const audience = async (kind, id) => {
     const it = (await vod.ensure(kind)).byId.get(String(id));
     if (!it) throw new Error(kind === 'series' ? 'Unknown show' : 'Unknown movie');
+    if (curator.isAdult(it)) return audienceOf({ kind, adult: true });   // never looked up: it may share a kids film's name
     return vod.meta.audience(kind, it);
   };
   app.get('/api/vod/audience', noKids, wrap(async (req, res) => res.json(await audience(kindOf(req), req.query.id))));
@@ -669,7 +671,7 @@ async function start({ dataDir, port, shell }) {
     if (p.clearTmdbKey) p.tmdbKey = '';
     delete p.clearTmdbKey;
     cfg.update(p);
-    sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate(); discover.invalidate(); browse.invalidate();
+    sources.invalidate(); epg.invalidate(); vod.invalidate(); tmdb.invalidate(); discover.invalidate(); movieDiscover.invalidate(); browse.invalidate();
     ffmpeg = findFfmpeg(cfg.get().ffmpegPath);
     if ((p.webPassword || p.webUsername !== undefined) && (principal(req) || {}).kind !== 'remote') setAuthCookie(res);   // keep the current browser logged in
     res.json({ ok: true, restartNeeded: p.port !== undefined || p.listenAll !== undefined });
@@ -751,7 +753,7 @@ async function start({ dataDir, port, shell }) {
       updater.stop();
       await remote.stop().catch(() => {});
       await tunnel.stop().catch(() => {});
-      scheduler.shutdown(); live.shutdown(); downloads.shutdown(); watchlist.shutdown(); shows.shutdown(); progress.shutdown();
+      scheduler.shutdown(); live.shutdown(); downloads.shutdown(); watchlist.shutdown(); shows.shutdown(); progress.shutdown(); vod.meta.shutdown();
       await recorder.stopAll();
       server.close();
     },
