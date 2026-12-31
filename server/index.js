@@ -407,6 +407,11 @@ async function start({ dataDir, port, shell }) {
     if (!await seriesOk(req, req.params.id)) return blocked(res);
     res.json(await vod.series(req.params.id));
   }));
+  // Air dates the provider left out, looked up on TMDB. Asked for separately so the episode list never waits for it.
+  app.get('/api/vod/series/:id/airdates', wrap(async (req, res) => {
+    if (!await seriesOk(req, req.params.id)) return blocked(res);
+    res.json(await vod.airDates(req.params.id));
+  }));
 
   // ---- downloads ----
   app.post('/api/downloads', noKids, wrap(async (req, res) => {

@@ -20,6 +20,7 @@ class Tmdb {
     this.file = path.join(dataDir, 'tmdb-cache.json');
     this.lists = new Map();   // key -> { at, items }
     this.dates = new Map();   // `${id}:${region}` -> { at, theatrical, digital, physical, certification }
+    this.airs = new Map();    // `${tvId}:${seasons}` -> { at, v } (episode air dates)
     try {
       const c = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       for (const [k, v] of Object.entries(c.dates || {})) if (Date.now() - v.at < DATES_TTL) this.dates.set(k, v);
@@ -50,6 +51,21 @@ class Tmdb {
   // Like _get, but "TMDB has no such movie" is an answer (null), not a failure.
   async find(p, params) {
     try { return await this._get(p, params); } catch (e) { if (e.status === 404) return null; throw e; }
+  }
+
+  // When each episode of a show aired: { 'season:episode': 'YYYY-MM-DD' }. TMDB returns up to 20 seasons per request.
+  async episodeDates(tvId, seasons) {
+    const key = `${tvId}:${seasons.join(',')}`, hit = this.airs.get(key);
+    if (hit && Date.now() - hit.at < DATES_TTL) return hit.v;
+    const v = {};
+    for (let i = 0; i < seasons.length; i += 20) {
+      const part = seasons.slice(i, i + 20);
+      const d = await this.find('/tv/' + encodeURIComponent(tvId), { append_to_response: part.map((n) => 'season/' + n).join(',') });
+      if (!d) break;
+      for (const n of part) for (const e of (d['season/' + n] || {}).episodes || []) if (e.air_date) v[`${n}:${e.episode_number}`] = String(e.air_date).slice(0, 10);
+    }
+    this.airs.set(key, { at: Date.now(), v });
+    return v;
   }
 
   _scheduleSave() {

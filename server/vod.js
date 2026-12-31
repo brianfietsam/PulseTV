@@ -115,6 +115,7 @@ class Meta {
     const i = this.info[Meta.type(kind) + ':' + r.t];
     return this._infoFresh(i, Meta.type(kind)) ? i : undefined;
   }
+  tmdbId(kind, item) { const r = this.ids[Meta.key(kind, item.id)]; return this._idFresh(r) ? r.t : 0; }
   byTmdb(kind, tid) { const i = this.info[Meta.type(kind) + ':' + tid]; return this._infoFresh(i, Meta.type(kind)) ? i : undefined; }
   gross(item) { const m = this.get('movies', item); return m && m.rev > 0 ? m.rev : null; }
   known(kind, item) { return this.get(kind, item) !== undefined; }
@@ -448,7 +449,7 @@ class Vod {
         bySeason.get(season).push({
           id: String(e.id), num: num(e.episode_num), title: e.title || '', ext: e.container_extension || 'mp4',
           duration: (e.info && (e.info.duration || e.info.duration_secs)) || '',
-          airDate: String((e.info && (e.info.air_date || e.info.releasedate || e.info.release_date)) || e.air_date || '').slice(0, 10),
+          airDate: String((e.info && (e.info.air_date || e.info.releasedate || e.info.release_date)) || e.air_date || '').slice(0, 10).replace(/^0000.*/, ''),
           added: num(e.added), plot: String((e.info && e.info.plot) || '').slice(0, 600),
         });
       });
@@ -460,6 +461,24 @@ class Vod {
       logo: (base && base.logo) || info.cover || '', plot: info.plot || '', genres: info.genre || '', cast: info.cast || '', director: info.director || '', seasons };
     this.info.set(id, { at: Date.now(), v });
     return v;
+  }
+
+  // Air dates for the episodes the provider lists without one, from TMDB: { episodeId: 'YYYY-MM-DD' }.
+  // Specials are left out: providers number them differently from TMDB.
+  async airDates(id) {
+    const show = await this.series(id), out = {};
+    const gaps = show.seasons.filter((se) => se.season > 0 && se.episodes.some((e) => !e.airDate));
+    const base = (await this.ensure('series')).byId.get(String(id));
+    if (!gaps.length || !base || !this.meta.enabled()) return out;
+    await this.meta.lookupNow('series', base);
+    const tid = this.meta.tmdbId('series', base);
+    if (!tid) return out;
+    const dates = await this.tmdb.episodeDates(tid, gaps.map((se) => se.season));
+    for (const se of gaps) for (const e of se.episodes) {
+      const d = !e.airDate && dates[`${se.season}:${e.num}`];
+      if (d) out[e.id] = d;
+    }
+    return out;
   }
 
   // Last episode list fetched for a show (any age), or null. Never touches the network.
