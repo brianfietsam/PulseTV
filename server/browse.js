@@ -105,7 +105,7 @@ class Browse {
   _card(kind, it, t, extra = {}) {
     const m = t ? null : this.vod.meta.get(kind, it);
     return {
-      id: it.id, name: (t && (t.title || t.name)) || it.title || it.name, year: (t && yearOf(t.release_date || t.first_air_date)) || it.year || 0,
+      id: it.id, name: (t && (t.title || t.name)) || it.title.replace(/^:\s*/, '') || it.name, year: (t && yearOf(t.release_date || t.first_air_date)) || it.year || 0,
       poster: (t && img(t.poster_path)) || (m && img(m.poster)) || it.logo || '', backdrop: (t && img(t.backdrop_path, 'w1280')) || (m && img(m.backdrop, 'w1280')) || '',
       overview: (t && t.overview) || (m && m.overview) || '', rating: t && t.vote_count >= 20 ? Math.round(t.vote_average * 10) / 10 : it.rating || 0,
       tmdbId: (t && t.id) || null, ext: it.ext, cat: it.cat, ...extra,
@@ -121,7 +121,7 @@ class Browse {
   // Movies and episodes started but not finished, newest first (episodes grouped by show).
   _continue(kind, idx, locked) {
     const C = this.vod.curator, data = this.progress.data || {};
-    const rows = Object.entries(data).filter(([k, p]) => k.startsWith(kind === 'movies' ? 'm-' : 'e-') && !p.watched && p.pos >= 15 && (!p.dur || p.pos < p.dur * 0.95))
+    const rows = Object.entries(data).filter(([k, p]) => k.startsWith(kind === 'movies' ? 'm-' : 'e-') && !p.watched && !p.off && p.pos >= 15 && (!p.dur || p.pos < p.dur * 0.95))
       .sort((a, b) => b[1].at - a[1].at);
     const out = [], seen = new Set();
     for (const [k, p] of rows) {

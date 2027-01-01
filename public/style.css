@@ -533,6 +533,17 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .strip::-webkit-scrollbar{display:none}
 .strip .card{scroll-snap-align:start}
 .strip .card .ct b{-webkit-line-clamp:1}
+.contcard{display:flex;flex-direction:column;gap:6px;min-width:0;scroll-snap-align:start}
+.contcard .card{flex:1}
+.contacts{display:flex;gap:6px}
+.contacts button{flex:1;min-width:0;min-height:44px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.copies .cp{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.copies .cp b{font-weight:500;font-size:.9rem;overflow-wrap:anywhere}
+.copies .cp small{color:var(--ink2);font-size:.8125rem}
+.copies .ep button{flex:none;min-height:44px}
+.copies label.ep{cursor:pointer;min-height:44px;flex-direction:row;justify-content:flex-start}
+.copies label.ep span{white-space:normal}
+.copies label.ep input{flex:none;width:20px;height:20px;min-height:0}
 .snav{position:absolute;top:50%;z-index:2;width:44px;height:96px;min-height:0;padding:0;background:#000b;color:#fff;font-size:2rem;line-height:1;border-radius:8px;opacity:0;transition:opacity .15s}
 .snav.l{left:-4px}.snav.r{right:-4px}
 .hrow:hover .snav,.snav:focus-visible{opacity:1}

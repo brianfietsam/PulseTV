@@ -38,6 +38,8 @@ jobs:
         run: for f in package.json firebase.json firebase/package.json firebase/firestore.indexes.json public/manifest.webmanifest; do node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))" && echo "ok $f"; done
       - name: Movies page on a large catalogue (adult categories, copies, discover)
         run: node test/movies.js
+      - name: Continue watching, and replacing or deleting a downloaded movie
+        run: node test/replace.js
       - name: End-to-end tests (mock Xtream + mock TMDB)
         run: node test/e2e.js
       - name: Remote access tests (mock Firebase, tunnel, pairing, sessions, updates)

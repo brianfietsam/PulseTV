@@ -103,6 +103,7 @@ function onePerMovie(list) {
   return drop.size ? list.filter((it) => !drop.has(it)) : list;
 }
 
+const MAX_COPIES = 12;                // copies of one movie offered when replacing a download
 const META_TTL = 30 * 86400 * 1000;   // TMDB facts (votes, countries, rating) are re-read after a month
 
 // TMDB facts for provider titles: box office, how well known (votes), where from (countries, language) and the US rating.
@@ -447,6 +448,39 @@ class Vod {
     const m = d.byId.get(String(id));
     if (!m) throw new Error('Unknown movie');
     return m;
+  }
+
+  // Every copy of this movie the provider has, this one first, then the likeliest good ones (cam copies last).
+  // Same TMDB id, or the same title and year when either copy has no id. Hidden categories count: a better copy may be there.
+  async copies(id) {
+    const m = await this.movie(id), d = await this.ensure('movies'), C = this.curator;
+    if (C && C.isAdult(m)) return [m];
+    const all = this._matchable(d).items, me = all.find((v) => v.streamId === m.id);
+    const yearOf = (v) => v.p.year || d.byId.get(v.streamId).year;
+    const year = yearOf(me), titles = new Set(me.p.titles);
+    const same = (v) => {
+      if (v.tmdb && me.tmdb) return v.tmdb === me.tmdb;
+      if (!v.p.titles.some((t) => titles.has(t))) return false;
+      const y = yearOf(v);
+      return !y || !year || Math.abs(y - year) <= 1;
+    };
+    const others = all.filter((v) => v !== me && same(v) && (!C || C.prefilter(d.byId.get(v.streamId), false)));
+    others.sort((a, b) => a.p.lowQuality - b.p.lowQuality || d.byId.get(b.streamId).added - d.byId.get(a.streamId).added);
+    return [me, ...others].slice(0, MAX_COPIES).map((v) => ({ ...d.byId.get(v.streamId), lowQuality: v.p.lowQuality }));
+  }
+
+  // Picture size and bitrate of one copy, as far as the provider tells. Never fails.
+  async quality(id) {
+    const key = 'q:' + id, hit = this.info.get(key);
+    if (hit && Date.now() - hit.at < INFO_TTL) return hit.v;
+    let t;
+    const slow = new Promise((r) => { t = setTimeout(r, 8000, null); });
+    const j = await Promise.race([this.sources._json('get_vod_info', `&vod_id=${encodeURIComponent(id)}`).catch(() => null), slow]);
+    clearTimeout(t);
+    const i = (j && j.info && !Array.isArray(j.info) && j.info) || {}, s = (i.video && !Array.isArray(i.video) && i.video) || {};
+    const v = { width: num(s.width), height: num(s.height), kbps: Math.round(num(i.bitrate)) };
+    if (j) this.info.set(key, { at: Date.now(), v });
+    return v;
   }
 
   // Plot, cast etc. for one movie: TMDB when a key is set, filled in with whatever the provider knows.
