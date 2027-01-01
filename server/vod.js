@@ -381,7 +381,7 @@ class Vod {
     const cats = d.categories.some((c) => c.name === 'Uncategorized') ? d.categories : [...d.categories, { id: '', name: 'Uncategorized' }];
     const C = this.curator;
     return cats.map((c) => ({ ...c, count: counts.get(c.name) || 0, hidden: hidden.has(c.name),
-      region: C ? C.catRegion(c.name) : 'unknown', blocked: C ? !C.catAllowed(c.name, locked) : false }))
+      region: C ? C.catRegion(c.name) : 'unknown', blocked: C ? !C.catAllowed(c.name, locked) : false, adult: C ? C.isAdult({ cat: c.name }) : false }))
       .filter((c) => c.count && (all ? !(locked && c.blocked) : !c.hidden && !c.blocked));
   }
 

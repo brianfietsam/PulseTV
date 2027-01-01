@@ -41,7 +41,7 @@ function toggleCatPanel(v) {
   if (!panel.hidden) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); return; }
   const filter = el('input', { type: 'search', placeholder: 'filter categories', 'aria-label': 'Filter categories' });
   const list = el('div', { className: 'catlist' }), summary = el('p', { className: 'muted' });
-  let saving = Promise.resolve();
+  let saving = Promise.resolve(), allHidden = false;
   const save = () => {
     const hidden = L.cats.filter((c) => c.hidden).map((c) => c.name);
     summary.textContent = `${L.cats.length - hidden.length} of ${L.cats.length} categories shown`;
@@ -67,7 +67,16 @@ function toggleCatPanel(v) {
   } });
   const bulk = (hide) => el('button', { type: 'button', textContent: hide ? 'hide all' : 'show all', onclick: () => {
     const f = filter.value.toLowerCase();
+    const was = L.cats.map((c) => c.hidden);
     L.cats.forEach((c) => { if (c.name.toLowerCase().includes(f)) c.hidden = hide; });
+    // Hiding everything also empties Home and Discover: make sure that is what was meant.
+    if (hide && L.cats.every((c) => c.hidden) && !allHidden) {
+      L.cats.forEach((c, i) => { c.hidden = was[i]; });
+      allHidden = true;
+      summary.textContent = 'This hides every category, which also empties Home and Discover. Tap “hide all” again to do it, or type in the filter to hide only some.';
+      return;
+    }
+    allHidden = false;
     render(); save();
   } });
   filter.oninput = render;

@@ -94,13 +94,38 @@ async function loadHome(kind, fresh) {
   }
   if (r.hero) kids.push(heroEl(kind, r.hero));
   r.rows.forEach((row) => kids.push(rowEl(kind, row)));
-  if (!r.rows.length) {
-    kids.push(el('div', { className: 'empty' }, el('div', { className: 'big', textContent: 'nothing to show yet' }),
+  const hc = r.hiddenCats;
+  if (hc && hc.hidden) kids.push(hiddenCatsEl(kind, hc));
+  else if (!r.rows.some((row) => row.id !== 'continue')) {
+    kids.push(el('div', { className: 'empty' }, el('div', { className: 'big', textContent: r.rows.length ? 'nothing else to show yet' : 'nothing to show yet' }),
       el('p', { textContent: r.parental && r.parental.locked ? 'Parental controls hide everything above this device’s maturity level.'
         : 'None of the popular titles are on your provider, or the region and mainstream filters (Settings → movies & tv shows) leave them out. Browse all lists everything.' })));
   }
   if (!r.needsKey) kids.push(el('p', { className: 'muted tmdbnote', textContent: 'Popularity, posters and ratings from TMDB. Only titles your provider carries are shown. This product uses the TMDB API but is not endorsed or certified by TMDB.' }));
   box.replaceChildren(...kids);
+}
+
+// The home page is empty because its categories are hidden: say so, and offer them back.
+function hiddenCatsEl(kind, hc) {
+  const v = kind === 'movies' ? 'movies' : 'shows', what = kind === 'movies' ? 'movie' : 'tv show', all = hc.hidden === hc.of;
+  const admin = Remote.role === 'admin';
+  const show = el('button', { type: 'button', className: 'solid', textContent: `show all ${what} categories`, onclick: async () => {
+    show.disabled = true;
+    try {
+      // Adult categories and those the region filter leaves out keep the user's choice.
+      const cats = await api(`/api/vod/categories?all=1&kind=${kind}`);
+      await api('/api/vod/categories/hidden', { method: 'PUT', body: { kind, hidden: cats.filter((c) => c.hidden && (c.blocked || c.adult)).map((c) => c.name) } });
+      resetVodViews(true);
+    } catch (e) { toast(e.message, true); show.disabled = false; }
+  } });
+  return el('div', { className: 'empty' }, el('div', { className: 'big', textContent: all ? `all ${what} categories are hidden` : `${hc.hidden} of ${hc.of} ${what} categories are hidden` }),
+    el('p', { textContent: `They hold ${hc.titles.toLocaleString()} titles, so this page has nothing else to show.${admin ? '' : ' An admin can show them again under Browse all → categories.'}` }),
+    admin ? el('div', { className: 'row wrap' }, show, el('button', { type: 'button', textContent: 'choose categories', onclick: async () => {
+      if (v === 'movies') { mvTab = 'library'; prefs.set('movies.tab2', mvTab); } else { TV.tab = 'library'; prefs.set('tvTab2', TV.tab); }
+      setView(v);
+      if (!LIB[v].cats) await loadLibCats(v);
+      if ($(`#${v}CatPanel`).hidden) toggleCatPanel(v);
+    } })) : null);
 }
 
 // Search from the home page: jumps to "browse all" with the words filled in.
