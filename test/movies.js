@@ -58,6 +58,12 @@ const now = Date.now(), ymd = (t) => new Date(t).toISOString().slice(0, 10), yea
   const home = await new Browse({ tmdb, vod, progress: { data: {} } }).home('movies');
   const cards = home.rows.flatMap((r) => r.items);
   ok(cards.length && !cards.some((c) => c.id === '20' || +c.id >= 1000) && cards.filter((c) => c.name === 'Heat Wave').every((c) => c.id === '10'), 'home: no adult videos, regular copies');
+  // Every category hidden: only what was started is left, and the page says why.
+  vod.setHidden('movies', ['Action', 'Alt Cuts']);
+  const bare = await new Browse({ tmdb, vod, progress: { data: { 'm-10': { pos: 25, dur: 91, at: 1 } } } }).home('movies');
+  ok(bare.rows.length === 1 && bare.rows[0].id === 'continue' && bare.hiddenCats.hidden === 2 && bare.hiddenCats.of === 2, 'home: says that hidden categories leave it empty');
+  vod.setHidden('movies', []);
+  ok(!home.hiddenCats, 'home: no hidden-category note when there is something to show');
 
   const disc = new MovieDiscover({ tmdb, vod, dataDir, watchlist: { get: (id) => (id === 5 ? { status: 'waiting' } : null) } });
   const names = (r) => r.items.map((i) => i.name).join();

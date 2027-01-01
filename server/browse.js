@@ -138,7 +138,21 @@ class Browse {
     return out;
   }
 
-  async home(kind, { locked = false } = {}) {
+  // How many categories and titles that could be on this page are in categories the user hid (Browse all > categories).
+  async _hiddenCats(kind, locked) {
+    const cats = (await this.vod.categories(kind, true, locked)).filter((c) => !c.blocked && !this.vod.curator.isAdult({ cat: c.name }));
+    const hidden = cats.filter((c) => c.hidden);
+    return { hidden: hidden.length, of: cats.length, titles: hidden.reduce((n, c) => n + c.count, 0) };
+  }
+
+  async home(kind, opts = {}) {
+    const r = await this._home(kind, opts);
+    // Only what was already started, or nothing at all: say what hidden categories leave out.
+    if (!r.rows.some((x) => x.id !== 'continue')) r.hiddenCats = await this._hiddenCats(kind, !!opts.locked);
+    return r;
+  }
+
+  async _home(kind, { locked = false } = {}) {
     const C = this.vod.curator, meta = this.vod.meta;
     const idx = await this._index(kind);
     const rows = [];

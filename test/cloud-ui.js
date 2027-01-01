@@ -359,6 +359,24 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
   await page.fill('#moviesQ', '');
   await page.waitForSelector('#moviesGrid .card:has-text("Big Blockbuster")', { timeout: 30000 });
   ok(await page.evaluate(async () => { const c = document.querySelector('#moviesGrid .card'); c.focus(); await loadLib('movies', false, true); return c.isConnected && document.activeElement === c; }), 'browse all: refreshing in place keeps the posters and the focus');
+  // hiding every category asks first; an empty home says why and brings them back
+  await page.click('#moviesCats');
+  await page.click('#moviesCatPanel button:text-is("hide all")');
+  ok(/hides every category/.test(await page.textContent('#moviesCatPanel p')) && (await (await fetch(`http://127.0.0.1:${port}/api/vod/categories?kind=movies`)).json()).length > 0, 'hide all: asks again before hiding every category');
+  await page.click('#moviesCatPanel button:text-is("hide all")');
+  await page.waitForFunction(() => /^0 of/.test(document.querySelector('#moviesCatPanel p').textContent));
+  await page.waitForFunction(() => /hidden\)/.test(document.querySelector('#moviesCat').textContent));
+  await page.evaluate(() => resetVodViews());
+  await page.click('#mvLists [data-list="home"]');
+  await page.waitForSelector('#mvHome button:has-text("show all movie categories")', { timeout: 30000 });
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'home-hidden.png') });
+  await page.click('#mvHome button:has-text("choose categories")');
+  await page.waitForSelector('#moviesCatPanel:not([hidden]) .catlist label');
+  ok(true, 'home: an empty page opens the category list');
+  await page.click('#mvLists [data-list="home"]');
+  await page.click('#mvHome button:has-text("show all movie categories")');
+  await page.waitForSelector('#mvHome .hrow .card:has-text("Big Blockbuster")', { timeout: 30000 });
+  ok(true, 'home: showing the categories again fills the page');
   await page.click('#mvLists [data-list="home"]');
 
   // release lists: smaller US studios and foreign movies are left out, one tap shows them
