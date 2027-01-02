@@ -151,7 +151,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
       }
       if (a === 'get_vod_categories') return res.end(JSON.stringify([{ category_id: '10', category_name: 'Action' }, { category_id: '11', category_name: 'Drama' }]));
       if (a === 'get_vod_streams') return res.end(JSON.stringify(vod));
-      if (a === 'get_vod_info') return res.end(JSON.stringify({ info: { plot: 'The provider plot.', cast: 'Provider Cast', genre: 'Drama', duration_secs: 5400, movie_image: '' } }));
+      if (a === 'get_vod_info') return res.end(JSON.stringify({ info: { plot: 'The provider plot.', cast: 'Provider Cast', genre: 'Drama', duration_secs: 5400, movie_image: '', ...(u.searchParams.get('vod_id') === '950' ? { video: { width: 3840, height: 1600 }, bitrate: 18400 } : {}) } }));
       if (a === 'get_series_categories') return res.end(JSON.stringify([{ category_id: '20', category_name: 'Sci-Fi' }]));
       if (a === 'get_series') return res.end(JSON.stringify([{ series_id: 7, name: 'Space Show (2021)', category_id: '20', cover: '', rating_5based: 4, last_modified: '1700000000' }]));
       if (a === 'get_series_info') return res.end(JSON.stringify(u.searchParams.get('series_id') === '7' ? { info: { name: 'Space Show', plot: 'Space.' }, episodes: srv.episodes } : { seasons: [], info: [], episodes: [] }));

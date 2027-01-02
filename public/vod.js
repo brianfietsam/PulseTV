@@ -242,6 +242,49 @@ function openSheet(v, it) {
   return v === 'movies' ? openMovieSheet(it, meta) : openShowSheet(it, meta);
 }
 
+/* ---------- a bad download: fetch this or another copy of the movie instead ---------- */
+const NEEDS_UPDATE = 'PrimeTV Server on your PC needs an update for this (Settings → updates).';   // the web app can be newer than the server
+function copyQuality(q) {
+  const res = q.height || q.width ? (q.width >= 3000 || q.height >= 1700 ? '4K' : q.width >= 1800 || q.height >= 1000 ? '1080p' : q.width >= 1200 || q.height >= 700 ? '720p' : 'low resolution') : '';
+  return [res && `${res} (${q.width}×${q.height})`, q.kbps ? (q.kbps / 1000).toFixed(1) + ' Mbps' : ''].filter(Boolean).join(' · ');
+}
+async function openCopies(it, current, done) {
+  const box = el('div', { className: 'season copies' }, el('div', { className: 'sh' }, el('div', { className: 'st' }, el('b', { textContent: 'Replace your copy' }), el('small', { textContent: 'looking for copies on your provider…' }))));
+  $('#shBody').replaceChildren(box);
+  const say = (t) => { box.querySelector('small').textContent = t; };
+  let r;
+  try { r = await api(`/api/vod/movie/${encodeURIComponent(it.id)}/copies`); } catch (e) { if (current()) say(e.status === 404 ? NEEDS_UPDATE : e.message); return; }
+  if (!current()) return;
+  say((r.copies.length > 1 ? 'Pick a copy to download. ' : 'Your provider has only this copy. Downloading it again helps when the file is damaged, not when the picture itself is poor. ')
+    + `The file you have now (${r.files.join(', ')}) is deleted once the new one has arrived.`);
+  const full = el('input', { type: 'checkbox' });
+  const rows = r.copies.map((c) => {
+    const info = el('small', { className: 'muted' });
+    const base = [c.cat, c.ext.toUpperCase(), c.current ? 'the copy you have now' : '', c.lowQuality ? '⚠ filmed in a theater' : ''].filter(Boolean).join(' · ');
+    info.textContent = base;
+    const btn = el('button', { type: 'button', textContent: c.current ? '⬇ get it again' : '⬇ get this one', 'aria-label': `Download ${c.name} instead`, onclick: async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/vod/movie/${encodeURIComponent(it.id)}/replace`, { method: 'POST', body: { copy: c.id, full: full.checked } });
+        toast(`Downloading a new copy of ${it.name}`);
+        if (current()) { box.remove(); $('#sheet .sh-in').scrollTop = 0; $('#shActions button')?.focus(); done(); }
+      } catch (e) { toast(e.message, true); btn.disabled = false; }
+    } });
+    return { c, info, base, row: el('div', { className: 'ep' }, el('div', { className: 'cp' }, el('b', { textContent: c.name }), info), btn) };
+  });
+  box.append(...rows.map((x) => x.row));
+  if (r.shrinkGB) box.append(el('label', { className: 'ep' }, full, el('span', { textContent: `keep the original quality (don’t shrink it to ${r.shrinkGB} GB)` })));
+  box.scrollIntoView({ block: 'nearest' });
+  rows[0].row.querySelector('button').focus({ preventScroll: true });
+  // One at a time: providers limit how much they answer at once.
+  for (const x of rows) {
+    const q = await api(`/api/vod/movie/${encodeURIComponent(x.c.id)}/quality`).catch(() => null);
+    if (!current() || !box.isConnected) return;
+    const t = q && copyQuality(q);
+    if (t) x.info.textContent = `${t} · ${x.base}`;
+  }
+}
+
 /* ---------- a movie: play or resume, watched mark, download status (the show panel for a single film) ---------- */
 let movieTimer = 0;
 async function openMovieSheet(it, meta) {
@@ -262,9 +305,17 @@ async function openMovieSheet(it, meta) {
     $('#shActions').replaceChildren(...[
       el('button', { type: 'button', className: 'solid', textContent: resumes ? `▶ resume at ${hms(p.pos)}` : watched ? '▶ watch again' : '▶ watch now',
         onclick: () => { sheetClose(); playVod(key, it.ext, it.name, [], { local }); } }),
-      kids ? null : d.status === 'downloaded' ? el('button', { type: 'button', disabled: true, textContent: '✓ downloaded' })
+      kids ? null : d.status === 'downloaded' ? el('button', { type: 'button', disabled: true, textContent: '✓ downloaded', title: d.error ? 'The new copy failed: ' + d.error : '' })
         : d.status === 'queued' || d.status === 'downloading' ? el('button', { type: 'button', textContent: d.status === 'queued' ? '⏳ queued' : `⬇ downloading ${Math.floor((d.progress || 0) * 100)}%`, title: 'Open downloads', onclick: () => { sheetClose(); setView('downloads'); } })
           : el('button', { type: 'button', textContent: d.status === 'failed' ? '⬇ try the download again' : '⬇ download', title: d.error || '', onclick: async () => { await queue({ type: 'movie', id: it.id, kids: kid.kids }, it.name); refresh(); } }),
+      ...(!kids && d.status === 'downloaded' && d.files ? [
+        el('button', { type: 'button', textContent: '↻ replace copy', title: 'Bad quality? Download this or another copy instead', onclick: () => openCopies(it, current, refresh) }),
+        el('button', { type: 'button', textContent: '🗑 delete download', onclick: async () => {
+          if (!confirm(`Delete the downloaded copy of ${it.name}?\n\n${d.files.map((f) => `${f.name} (${fmtSize(f.size)})`).join('\n')}`)) return;
+          try { await api(`/api/vod/movie/${encodeURIComponent(it.id)}/download`, { method: 'DELETE' }); toast(`Deleted the download of ${it.name}`); $('#shBody').replaceChildren(); } catch (e) { toast(e.message, true); }
+          if (current()) refresh();
+        } })] : []),
+      partial && !p.off ? el('button', { type: 'button', textContent: '✕ remove from continue watching', onclick: async () => { if (await dropContinue('movies', it.id, it.name) && current()) { refresh(); if (view === 'movies' && mvTab === 'home') loadHome('movies', true); } } }) : null,
       el('button', { type: 'button', className: watched ? 'on' : '', 'aria-pressed': watched, textContent: watched ? '✓ watched' : '○ mark watched', onclick: async () => {
         try { p = await api('/api/progress/' + key, { method: 'PUT', body: { pos: 0, dur: (p && p.dur) || 0, watched: !watched } }); HOME.movies.at = 0; } catch (e) { toast(e.message, true); }
         if (current()) refresh();
@@ -351,7 +402,7 @@ async function loadDownloads() {
   $('#dlSpace').textContent = d.free == null ? '' : d.freeTv != null && Math.abs(d.freeTv - d.free) > 1e8
     ? `${fmtSize(d.free)} free for movies · ${fmtSize(d.freeTv)} free for tv shows` : `${fmtSize(d.free)} free on the download drive`;
   // Rebuild only when something starts, stops or disappears; otherwise just update the numbers so taps are not lost.
-  const sig = JSON.stringify([queueList.map((j) => [j.id, j.status]), d.partials, d.files.map((f) => [f.rel, f.size, f.shrinkable])]);
+  const sig = JSON.stringify([queueList.map((j) => [j.id, j.status]), d.partials, d.files.map((f) => [f.rel, f.size, f.shrinkable, f.movie])]);
   if (sig === dlSig && $('#dlJobs').children.length) {
     for (const j of queueList) {
       const row = document.querySelector(`[data-job="${j.id}"]`);
@@ -364,6 +415,14 @@ async function loadDownloads() {
     renderDownloads(d, queueList);
   }
   if (view === 'downloads') dlTimer = setTimeout(loadDownloads, active ? 1500 : 8000);
+}
+
+// From the list of files: the movie's own panel, with the copies open.
+async function replaceFile(f) {
+  const it = { id: f.movie, name: f.name.replace(/\.[^.]+$/, '') };
+  const opened = openMovieSheet(it, []), tok = sheetTok, current = () => tok === sheetTok;
+  openCopies(it, current, () => { if (current()) { sheetClose(); dlSig = ''; loadDownloads(); } });
+  await opened;
 }
 
 function renderDownloads(d, queueList) {
@@ -387,6 +446,7 @@ function renderDownloads(d, queueList) {
     f.shrinkable && !shrinking.has(f.rel) ? dlButton('shrink', async () => {
       if (confirm(`Shrink ${f.name} (${fmtSize(f.size)})?\n\nThe original is replaced by a smaller MP4. This cannot be undone.`)) await post('/api/downloads/shrink', { f: f.rel });
     }) : null,
+    f.movie && !Parental.locked() ? el('button', { type: 'button', textContent: 'replace', title: 'Bad quality? Download this or another copy instead', onclick: () => replaceFile(f) }) : null,
     dlButton('delete', async () => { if (confirm('Delete ' + f.name + '?')) await api('/api/downloads/file?f=' + encodeURIComponent(f.rel), { method: 'DELETE' }); })))
     : [el('div', { className: 'muted', textContent: 'Nothing saved yet.' })]));
 }

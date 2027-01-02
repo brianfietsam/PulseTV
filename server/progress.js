@@ -1,7 +1,7 @@
 'use strict';
 // Where each viewer left off in a movie or episode, stored on the PC so every device resumes at the same spot.
 // Keys are "e-<episodeId>" or "m-<movieId>"; an entry is { pos, dur, at, watched } and, for episodes, the show (s)
-// and a short label ("S1E2") so the tv shows home can offer "continue watching".
+// and a short label ("S1E2") so the tv shows home can offer "continue watching". off: taken out of continue watching.
 const fs = require('fs');
 const path = require('path');
 
@@ -38,6 +38,26 @@ class Progress {
     this.dirty = true;
     this._trim();
     return e;
+  }
+
+  // Take a movie, or every unfinished episode of a show, out of continue watching. The position is kept, so it can
+  // still be resumed from its own page; watching it again brings it back.
+  dismiss(kind, id) {
+    id = String(id);
+    const keys = kind === 'series' ? Object.keys(this.data).filter((k) => k.startsWith('e-') && this.data[k].s === id) : ['m-' + id];
+    let n = 0;
+    for (const k of keys) { const e = this.data[k]; if (e && !e.watched && !e.off) { e.off = true; n++; } }
+    if (n) this.dirty = true;
+    return n;
+  }
+
+  // A download was replaced by another copy of the movie: what you were watching continues with that one.
+  move(from, to) {
+    const e = this.data[from];
+    if (!e || from === to) return;
+    if (!this.data[to] || this.data[to].at < e.at) this.data[to] = e;
+    delete this.data[from];
+    this.dirty = true;
   }
 
   clear(key) { if (this.data[key]) { delete this.data[key]; this.dirty = true; } }

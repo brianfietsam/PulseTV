@@ -335,6 +335,65 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     for (let i = 0; i < 60 && !fs.existsSync(kidFile); i++) await page.waitForTimeout(250);
     ok(fs.existsSync(kidFile), 'movie sheet: age rating shown, choosing Kids Movies saves it there');
 
+    // a bad copy: replace it by another one from the provider, then take the movie out of continue watching
+    {
+      mock.vod.push({ stream_id: 950, name: '4K: Big Blockbuster (2003)', category_id: '11', container_extension: 'mkv', tmdb: '603' });
+      const src = { source: { type: 'xtream', server: `http://127.0.0.1:${xport}`, username: 'u', password: 'p' } };
+      const refreshLib = () => local('/api/settings', { ...src, shrinkGB: 5, vodRegion: 'all' }).then(() => local('/api/settings', { vodRegion: 'us' }));
+      await refreshLib();
+      await local('/api/progress/m-100', { pos: 600, dur: 6000 });
+      await page.evaluate(() => openMovieSheet({ id: '100', name: 'Big Blockbuster', ext: 'mp4' }, []));
+      await page.click('#shActions button:has-text("replace copy")');
+      await page.waitForFunction(() => /4K \(3840×1600\) · 18\.4 Mbps/.test(document.querySelector('.copies')?.textContent), null, { timeout: 30000 });
+      ok(/the copy you have now/.test(await page.textContent('.copies .ep >> nth=0')) && /keep the original quality/.test(await page.textContent('.copies')), 'replace copy: lists the copies with their quality');
+      await shot('replace-copy');
+      await page.setViewportSize({ width: 390, height: 780 }); await page.locator('.copies').scrollIntoViewIfNeeded(); await shot('replace-copy-phone');
+      ok(await page.evaluate(() => document.querySelector('#sheet .sh-in').scrollWidth <= document.querySelector('#sheet .sh-in').clientWidth), 'replace copy fits a phone');
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.click('.copies .ep:has-text("4K:") button');
+      const newFile = kidFile.replace(/mp4$/, 'mkv');
+      for (let i = 0; i < 60 && (!fs.existsSync(newFile) || fs.existsSync(kidFile)); i++) await page.waitForTimeout(250);
+      ok(fs.existsSync(newFile) && !fs.existsSync(kidFile), 'the picked copy replaces the old file, in the same folder');
+      await page.click('#shClose');
+
+      await page.click('#pivot [data-view="downloads"]');
+      await page.click('#dlFiles .item:has-text("Big Blockbuster") button:text-is("replace")');
+      await page.waitForSelector('.copies .ep button', { timeout: 30000 });
+      ok(true, 'downloads: a movie file opens the same choice');
+      const deleted = page.waitForEvent('dialog').then(async (d) => { const t = d.message(); await d.accept(); return t; });
+      await page.click('#shActions button:has-text("delete download")');
+      ok(/Big Blockbuster \(2003\)\.mkv/.test(await deleted), 'delete download asks first and names the file');
+      for (let i = 0; i < 40 && fs.existsSync(newFile); i++) await page.waitForTimeout(100);
+      ok(!fs.existsSync(newFile), 'the download is deleted');
+      await page.waitForSelector('#shActions button:has-text("⬇ download")', { timeout: 30000 });
+      await page.click('#shClose');
+
+      await local('/api/vod/categories/hidden', { kind: 'movies', hidden: [] });
+      await local('/api/progress/m-102', { pos: 300, dur: 6000 });
+      await page.click('#pivot [data-view="movies"]');
+      await page.click('#mvLists [data-list="home"]');
+      await page.evaluate(() => loadHome('movies', true));
+      ok(!(await page.textContent('#mvHome')).includes(': Big'), 'a 4K copy is titled like the movie');
+      const conts = page.locator('.hrow[aria-label="Continue watching"] .contcard');
+      await conts.nth(1).waitFor({ timeout: 30000 });
+      if (process.env.SHOT_DIR) { await conts.first().scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'continue-remove.png') }); }
+      await conts.filter({ hasText: 'Unknown Gem' }).locator('button[aria-label^="Info"]').click();
+      await page.waitForSelector('#sheet:not([hidden]) #shActions button:has-text("remove from continue watching")', { timeout: 30000 });
+      await page.click('#shClose');
+      await conts.filter({ hasText: 'Unknown Gem' }).locator('button[aria-label^="Remove"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.contcard').length === 1);
+      ok(await page.evaluate(() => /^Remove/.test(document.activeElement.getAttribute('aria-label'))), 'continue watching: ✕ removes one movie and the focus moves to the next');
+      await page.locator('.contcard button[aria-label^="Remove"]').click();
+      await page.waitForFunction(() => !document.querySelector('.hrow[aria-label="Continue watching"]'));
+      await page.evaluate(() => loadHome('movies', true));
+      await page.waitForSelector('#mvHome .hero', { timeout: 30000 });
+      ok(!(await conts.count()), 'continue watching: removing the last one removes the row, and it stays gone');
+      mock.vod.splice(mock.vod.findIndex((x) => x.stream_id === 950), 1);
+      await refreshLib();
+      await local('/api/settings', { shrinkGB: 0 });
+      await page.click('#mvLists [data-list="library"]');
+    }
+
     await page.evaluate(() => openShowSheet({ id: '7', name: 'Space Show', year: 2021 }));
     await sees('Rated TV-PG'); await picked('TV Shows'); await shot('kids-show');
     await page.click('#shKids button:text-is("Kids TV Shows")');

@@ -179,8 +179,30 @@ function tileEl(kind, c, row) {
   if (c.progress) { const bar = el('i', { className: 'pbar' }); bar.style.setProperty('--p', Math.round(c.progress * 100) + '%'); po.append(bar); }
   const sub = row.id === 'continue' && c.resume ? 'resume ' + c.resume : cardMeta(c);
   const resume = row.id === 'continue';
-  return el('button', { type: 'button', className: 'card', role: 'listitem', title: c.name, onclick: () => (resume ? playCard(kind, c) : openCard(kind, c)) }, po,
+  const card = el('button', { type: 'button', className: 'card', title: c.name, onclick: () => (resume ? playCard(kind, c) : openCard(kind, c)) }, po,
     el('div', { className: 'ct' }, el('b', { textContent: c.name }), sub ? el('span', { textContent: sub }) : null));
+  if (!resume) { card.setAttribute('role', 'listitem'); return card; }
+  // Tapping the poster plays right away, so the other choices sit below it (separate stops for a TV remote).
+  const box = el('div', { className: 'contcard', role: 'listitem' }, card, el('div', { className: 'contacts' },
+    kind === 'movies' ? el('button', { type: 'button', textContent: 'ⓘ', title: 'Info and download', 'aria-label': 'Info: ' + c.name, onclick: () => openCard(kind, c) }) : null,
+    el('button', { type: 'button', textContent: '✕', title: 'Remove from continue watching', 'aria-label': `Remove ${c.name} from continue watching`, onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      const btn = e.currentTarget;
+      if (!await dropContinue(kind, c.id, c.name)) { btn.disabled = false; return; }
+      const next = box.nextElementSibling || box.previousElementSibling, gone = next ? box : box.closest('.hrow');
+      gone.remove();
+      if (next) next.querySelector('.contacts button:last-child').focus();
+    } })));
+  return box;
+}
+
+// Take a title out of continue watching on every device. The position is kept for its own page.
+async function dropContinue(kind, id, name) {
+  try { await api(`/api/continue/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
+  catch (e) { toast(e.status === 404 ? NEEDS_UPDATE : e.message, true); return false; }
+  HOME[kind].at = 0;
+  toast(`${name} removed from continue watching`);
+  return true;
 }
 
 // After watching something, the continue-watching row should show it on the next visit.

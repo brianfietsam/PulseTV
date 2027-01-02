@@ -20,6 +20,9 @@ const ACTIVE = new Set(['queued', 'downloading', 'shrink-queued', 'shrinking']);
 const gb = (n) => (n / 1e9).toFixed(1) + ' GB';
 const asMp4 = (f) => f.replace(/\.[^.\\/]+$/, '') + '.mp4';
 const remove = (f) => { try { fs.unlinkSync(f); } catch { /* not there */ } };
+// "4K: Dune" and "ALT: Dune" are cleaned to ": Dune" and "ALT: Dune": a replacement is named like the regular copy.
+const plainTitle = (t) => t.replace(/^\s*(?:(?:4K|UHD|HDR|DV|4KDV|ALT)\s*)?:\s*/i, '') || t;
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();   // Windows ignores case
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return 0; } };
 
 function freeBytes(dir) {
@@ -36,6 +39,7 @@ class Downloads {
     this.stopped = false; this.shrinking = null;
     this.ctl = new Map();         // job id -> AbortController
     this.onShrunk = null;         // (oldPath, newPath) => void
+    this.onReplaced = null;       // (oldPath, newPath or null, job or null) => void, once a movie file was replaced or deleted
     this.onFinished = null;       // (job) => void, once a download is complete on disk
     try { this.jobs = JSON.parse(fs.readFileSync(this.file, 'utf8')).filter((j) => j && j.id && j.file && j.status); } catch { this.jobs = []; }
     // Whatever was in flight when the app closed picks up where it left off.
@@ -126,6 +130,19 @@ class Downloads {
     return [this._add({ title: m.title || m.name, rel: this.movieRel(m, kids), alt: this.movieRel(m, !kids), source: { type: 'movie', id: m.id, ext: m.ext } })];
   }
 
+  // Replace a downloaded movie by this or another copy of it from the provider. The old file stays until the new one
+  // has arrived completely, so a failed or cancelled download never leaves you with nothing.
+  // full: keep the new file as the provider sends it, even when downloads are set to shrink.
+  replaceMovie(m, copy, { files, full = false }) {
+    const kids = files.some((f) => (this.relOf(f) || '').startsWith(KIDS_MOVIES + '/'));
+    const named = { ...copy, title: plainTitle(copy.title || copy.name) };
+    const rel = this.movieRel(named, kids);
+    for (const f of files) this.forget(f);              // no point in shrinking what is about to go
+    const busy = this.jobs.find((j) => ['queued', 'downloading'].includes(j.status) && (j.file === this.abs(rel) || j.from === String(m.id)));
+    if (busy) throw new Error('A new copy is already downloading. Cancel it under Downloads to pick another one.');
+    return this._add({ title: named.title, rel, source: { type: 'movie', id: copy.id, ext: copy.ext }, replaces: files, from: String(m.id), full });
+  }
+
   async addEpisodes(seriesId, { season, episodeId, episodeIds, origin, show, kids = false } = {}) {
     show = show || await this.vod.series(seriesId);
     const only = episodeIds ? new Set(episodeIds.map(String)) : null;
@@ -149,13 +166,17 @@ class Downloads {
     return { id: crypto.randomBytes(4).toString('hex'), status: 'queued', bytes: 0, total: 0, error: '', note: '', progress: 0, at: Date.now(), ...fields };
   }
 
-  _add({ title, rel, alt, source, origin }) {
+  _add({ title, rel, alt, source, origin, replaces, from, full }) {
     const file = this.abs(rel), files = alt ? [file, this.abs(alt)] : [file];
     const dup = this.jobs.find((j) => files.includes(j.file) && ACTIVE.has(j.status));
     if (dup) return this.pub(dup);
-    this.jobs = this.jobs.filter((j) => !(files.includes(j.file) && j.status === 'failed'));   // asking again replaces the failed attempt
-    const job = this._job({ title, rel, file, source, account: this._account(), ...(origin ? { origin } : {}) });
-    const have = files.flatMap((f) => [f, asMp4(f)]).find((f) => fs.existsSync(f));      // a shrunk copy ends in .mp4
+    // Asking again replaces the failed attempt. What it saved so far only fits the very same copy.
+    const failed = this.jobs.filter((j) => files.includes(j.file) && j.status === 'failed');
+    for (const j of failed) if (replaces || !j.source || j.source.type !== source.type || String(j.source.id) !== String(source.id)) remove(j.file + '.part');
+    if (replaces) remove(file + '.part');
+    this.jobs = this.jobs.filter((j) => !failed.includes(j));
+    const job = this._job({ title, rel, file, source, account: this._account(), ...(origin ? { origin } : {}), ...(replaces ? { replaces, from } : {}), ...(full ? { full } : {}) });
+    const have = !replaces && files.flatMap((f) => [f, asMp4(f)]).find((f) => fs.existsSync(f));      // a shrunk copy ends in .mp4
     if (have) {
       Object.assign(job, { status: 'done', note: 'already downloaded', bytes: sizeOf(have) });
       if (have !== file && have !== asMp4(file)) {
@@ -238,10 +259,26 @@ class Downloads {
   _finish(j, part) {
     fs.renameSync(part, j.file);
     j.bytes = j.total = sizeOf(j.file);
-    j.targetBytes = this.targetBytes();
+    if (j.replaces) this._dropReplaced(j);
+    j.targetBytes = j.full ? 0 : this.targetBytes();
     j.status = shrink.needsShrink(j.bytes, j.targetBytes) ? 'shrink-queued' : 'done';
     if (this.onFinished) { try { this.onFinished(j); } catch (e) { console.error('onFinished:', e.message); } }
   }
+
+  // The new copy is complete: delete the file(s) it replaces.
+  _dropReplaced(j) {
+    for (const f of j.replaces) {
+      if (!samePath(f, j.file)) {
+        try { if (fs.existsSync(f)) this._unlink(f); }
+        catch (e) { j.note = `the old copy could not be deleted (${e.code || e.message})`; console.error('Could not delete the replaced file:', e.message); continue; }
+      }
+      this._forgetDone(f, j);
+      if (this.onReplaced) { try { this.onReplaced(f, j.file, j); } catch (e) { console.error('onReplaced:', e.message); } }
+    }
+    delete j.replaces;
+  }
+  // Finished queue entries of a file that is gone.
+  _forgetDone(file, except) { this.jobs = this.jobs.filter((j) => j === except || ACTIVE.has(j.status) || !samePath(j.file, file)); }
 
   // ---- shrinking (one at a time: encoding is heavy) ----
   // Shrink a file that is already on disk; used for watchlist downloads and the "shrink" button.
@@ -334,7 +371,7 @@ class Downloads {
 
   // A file is about to be deleted: stop any encoding that reads it.
   forget(file) {
-    for (const j of this.jobs) if (j.file === file && (j.status === 'shrink-queued' || j.status === 'shrinking')) this.cancel(j.id);
+    for (const j of this.jobs) if (samePath(j.file, file) && (j.status === 'shrink-queued' || j.status === 'shrinking')) this.cancel(j.id);
   }
 
   clearFinished() { this.jobs = this.jobs.filter((j) => ACTIVE.has(j.status)); this.save(); }
@@ -369,10 +406,11 @@ class Downloads {
     }
   }
 
-  files() {
+  // ids: resolved path -> provider movie id, so the page can offer another copy.
+  files(ids = new Map()) {
     const out = [], target = this.targetBytes() || 5e9;
     this._walk((p, rel, name, st) => {
-      if (VIDEO.test(name)) out.push({ rel, name, size: st.size, mtime: st.mtimeMs, playable: /\.(mp4|m4v|webm)$/i.test(name), shrinkable: shrink.needsShrink(st.size, target) });
+      if (VIDEO.test(name)) out.push({ rel, name, size: st.size, mtime: st.mtimeMs, playable: /\.(mp4|m4v|webm)$/i.test(name), shrinkable: shrink.needsShrink(st.size, target), ...(ids.has(path.resolve(p)) ? { movie: ids.get(path.resolve(p)) } : {}) });
     });
     return out.sort((a, b) => b.mtime - a.mtime);
   }
@@ -428,28 +466,64 @@ class Downloads {
     return null;
   }
 
-  // The newest queue entry for a file, if any.
+  _movieJobs() { const a = this._account(); return this.jobs.filter((j) => j.source && j.source.type === 'movie' && j.account === a); }
+  // The downloaded file(s) of a movie. extra: one the watchlist knows about.
+  movieFiles(m, extra) {
+    const jobs = this._movieJobs().filter((j) => String(j.source.id) === String(m.id));
+    const names = [...jobs.map((j) => j.file), this.abs(this.movieRel(m)), this.abs(this.movieRel(m, true))].flatMap((f) => [f, asMp4(f)]);
+    return [...new Set([...names, extra].filter(Boolean).map((f) => path.resolve(f)))].filter((f) => fs.existsSync(f));
+  }
+  // Which provider copy each downloaded movie file is: resolved path -> movie id.
+  movieIds() { return new Map(this._movieJobs().filter((j) => !['queued', 'downloading', 'failed', 'cancelled'].includes(j.status)).map((j) => [path.resolve(j.file), String(j.source.id)]).reverse()); }
+
+  // Delete a downloaded movie, stopping any encoding that reads it. Windows keeps a file busy for a moment after that.
+  async removeMovie(files) {
+    for (const f of files) {
+      this.forget(f);
+      for (let n = 0; ; n++) {
+        try { this._unlink(f); break; }
+        catch (e) {
+          if (e.code === 'ENOENT') break;
+          if (n >= 8 || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(`Could not delete ${path.basename(f)}: ${e.code === 'EBUSY' || e.code === 'EPERM' ? 'it is in use. Stop playing it and try again.' : e.message}`);
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      this._forgetDone(f);
+      if (this.onReplaced) this.onReplaced(f, null, null);
+    }
+    this.save();
+  }
+
   // Is a movie saved, on its way or failed? For its info panel, like the episodes of a show.
-  movieState(m) {
-    const job = this.jobs.find((j) => j.source && j.source.type === 'movie' && String(j.source.id) === String(m.id) && j.account === this._account());
-    const file = [...new Set([job && job.file, this.abs(this.movieRel(m)), this.abs(this.movieRel(m, true))].filter(Boolean))].flatMap((f) => [f, asMp4(f)]).find((f) => fs.existsSync(f));
+  movieState(m, extra) {
+    const id = String(m.id), jobs = this._movieJobs();
+    const job = jobs.find((j) => j.from === id && ['queued', 'downloading', 'failed'].includes(j.status)) || jobs.find((j) => String(j.source.id) === id);   // a replacement on its way first
+    const files = this.movieFiles(m, extra), file = files[0];
     if (job && ['queued', 'downloading'].includes(job.status)) return { status: job.status, progress: job.total ? job.bytes / job.total : 0 };
-    if (file) { const rel = this.relOf(file); return { status: 'downloaded', file: rel, playable: !!rel && /\.(mp4|m4v|webm)$/i.test(rel) }; }
+    if (file) { const rel = this.relOf(file); 
+      return { status: 'downloaded', file: rel, playable: !!rel && /\.(mp4|m4v|webm)$/i.test(rel), files: files.map((f) => ({ name: path.basename(f), size: sizeOf(f) })),
+        ...(job && job.status === 'failed' && job.from === id ? { error: job.error } : {}) };
+    }
     return job && job.status === 'failed' ? { status: 'failed', error: job.error } : { status: '' };
   }
+  // The newest queue entry for a file, if any.
   jobFor(file) { return this.jobs.find((j) => j.file === file) || null; }
 
   remove(rel) {
     const f = this.resolve(rel);
     if (!f) return false;
     this.forget(f);
+    this._unlink(f);
+    return true;
+  }
+
+  _unlink(f) {
     fs.unlinkSync(f);
     // prune now-empty show/season folders
     const root = this._rootOf(f);
     for (let d = path.dirname(f); root && d.startsWith(root.dir + path.sep); d = path.dirname(d)) {
       try { fs.rmdirSync(d); } catch { break; }
     }
-    return true;
   }
 }
 

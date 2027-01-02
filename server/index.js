@@ -72,6 +72,10 @@ async function start({ dataDir, port, shell }) {
   downloads.onFinished = (job) => shows.downloaded(job);
   watchlist.onDone = (file) => downloads.queueShrink(file);
   watchlist.onRemove = (file) => downloads.forget(file);
+  downloads.onReplaced = (from, to, job) => {
+    watchlist.replaced(from, to, job && { streamId: job.source.id, name: job.title, ext: job.source.ext });
+    if (job) progress.move('m-' + job.from, 'm-' + job.source.id);
+  };
   downloads.onShrunk = (from, to) => watchlist.relocate(from, to);
   const desktopToken = crypto.randomBytes(16).toString('hex');
 
@@ -410,7 +414,31 @@ async function start({ dataDir, port, shell }) {
   };
   app.get('/api/vod/movie/:id', wrap(async (req, res) => {
     if (locked(req) && !await curator.playable('movies', await vod.movie(req.params.id), true)) return blocked(res);
-    res.json({ ...await vod.movieInfo(req.params.id), download: downloads.movieState(await vod.movie(req.params.id)) });
+    res.json({ ...await vod.movieInfo(req.params.id), download: movieState(await vod.movie(req.params.id)) });
+  }));
+  // ---- a downloaded movie that turned out bad: delete it, or replace it by this or another copy on the provider ----
+  const watchFile = (m) => (watchlist.forMovie(m) || {}).file;
+  const movieState = (m) => downloads.movieState(m, watchFile(m));
+  const movieFiles = (m) => downloads.movieFiles(m, watchFile(m));
+  const movieIds = () => new Map([...watchlist.items.filter((i) => i.status === 'done' && i.file && i.vod).map((i) => [path.resolve(watchlist.dirOf(i), i.file), String(i.vod.streamId)]), ...downloads.movieIds()]);
+  app.get('/api/vod/movie/:id/copies', noKids, wrap(async (req, res) => {
+    const list = await vod.copies(req.params.id), ids = movieIds(), files = movieFiles(list[0]);
+    const current = files.map((f) => ids.get(f)).find(Boolean) || '';
+    res.json({ copies: list.map((c) => ({ id: c.id, name: c.name, cat: c.cat, ext: c.ext, lowQuality: c.lowQuality, current: c.id === current })), files: files.map((f) => path.basename(f)), shrinkGB: +cfg.get().shrinkGB || 0 });
+  }));
+  app.get('/api/vod/movie/:id/quality', noKids, wrap(async (req, res) => res.json(await vod.quality((await vod.movie(req.params.id)).id))));
+  app.post('/api/vod/movie/:id/replace', noKids, wrap(async (req, res) => {
+    const b = req.body || {}, list = await vod.copies(req.params.id);
+    const copy = list.find((c) => c.id === String(b.copy));
+    if (!copy) return res.status(400).json({ error: 'That copy is no longer on your provider' });
+    const files = movieFiles(list[0]);
+    if (!files.length) return res.status(404).json({ error: 'This movie is not downloaded' });
+    res.json(downloads.replaceMovie(list[0], copy, { files, full: !!b.full }));
+  }));
+  app.delete('/api/vod/movie/:id/download', noKids, wrap(async (req, res) => {
+    const files = movieFiles(await vod.movie(req.params.id));
+    await downloads.removeMovie(files);
+    res.json({ ok: files.length > 0, deleted: files.length });
   }));
   app.get('/api/vod/series/:id', wrap(async (req, res) => {
     if (!await seriesOk(req, req.params.id)) return blocked(res);
@@ -452,7 +480,7 @@ async function start({ dataDir, port, shell }) {
     res.json({ queued: jobs.length, jobs, kids });
   }));
   app.get('/api/downloads', (req, res) => res.json({
-    jobs: downloads.list(), files: downloads.files(), partials: downloads.partials(watchlist.partFiles()), free: downloads.freeSpace(), freeTv: downloads.freeSpaceTv(),
+    jobs: downloads.list(), files: downloads.files(movieIds()), partials: downloads.partials(watchlist.partFiles()), free: downloads.freeSpace(), freeTv: downloads.freeSpaceTv(),
     watch: watchlist.list().filter((w) => ['queued', 'downloading', 'failed'].includes(w.status)),   // shown in the same queue
   }));
   app.post('/api/downloads/shrink', wrap(async (req, res) => {
@@ -503,6 +531,11 @@ async function start({ dataDir, port, shell }) {
   app.put('/api/progress/:key', (req, res) => {
     if (!Progress.valid(req.params.key)) return res.status(400).json({ error: 'Bad key' });
     res.json(progress.set(req.params.key, req.body || {}));
+  });
+
+  app.delete('/api/continue/:kind/:id', (req, res) => {
+    if (!['movies', 'series'].includes(req.params.kind) || !/^\d{1,12}$/.test(req.params.id)) return res.status(400).json({ error: 'Bad title' });
+    res.json({ ok: progress.dismiss(req.params.kind, req.params.id) > 0 });
   });
 
   // ---- schedules ----

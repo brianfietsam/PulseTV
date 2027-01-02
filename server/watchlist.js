@@ -4,7 +4,7 @@ require('./env');   // PRIMETV_* settings (PULSETV_* and LUXXETV_* still accepte
 const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
-const { findMatch } = require('./vod');
+const { findMatch, norm } = require('./vod');
 const { audienceOf } = require('./audience');
 const { kidsMovieDir } = require('./config');
 
@@ -283,6 +283,25 @@ class Watchlist {
     if (!item) return;
     item.file = path.basename(to);
     try { item.bytes = item.total = fs.statSync(to).size; } catch { /* keep old numbers */ }
+    this.save();
+  }
+
+  // The downloaded file of a provider movie that came through this list: { item, file } or null.
+  // Stream ids mean something else on another provider, so an id alone is not enough.
+  forMovie(m) {
+    const same = (i) => (m.tmdb ? String(i.tmdbId) === String(m.tmdb)
+      : !!i.vod && String(i.vod.streamId) === String(m.id) && [i.title, i.originalTitle].some((t) => t && norm(t) === norm(m.title || m.name)));
+    const item = this.items.find((i) => i.status === 'done' && i.file && same(i));
+    const file = item && this.resolve(item.tmdbId);
+    return file ? { item, file } : null;
+  }
+
+  // A downloaded movie was deleted (to: null) or replaced by another copy, under Downloads.
+  replaced(from, to, vod) {
+    const item = this.items.find((i) => i.status === 'done' && i.file && path.resolve(this.dirOf(i), i.file) === path.resolve(from));
+    if (!item) return;
+    if (to && path.dirname(path.resolve(to)) === path.resolve(this.dirOf(item))) { item.vod = vod; this.save(); this.relocate(from, to); return; }
+    this.items = this.items.filter((i) => i !== item);
     this.save();
   }
 
