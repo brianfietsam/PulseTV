@@ -205,7 +205,7 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
   clearTimeout(showTimer);
   const current = showSheet(it.name, { poster: it.logo, meta });
   $('#shBody').append(el('div', { className: 'muted', textContent: 'loading seasons…' }));
-  const ui = { panel: false, kid: {}, mon: null };
+  const ui = { panel: false, kid: {}, mon: null, size: '', shrink: null };
   let s;
   try { s = await api('/api/vod/series/' + encodeURIComponent(it.id)); }
   catch (e) { if (current()) $('#shBody').replaceChildren(el('div', { className: 'err', textContent: e.message })); return; }
@@ -225,11 +225,14 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
     if (!current()) return;
     TV.opts = st.options;
     ui.mon = st.show;
-    if (st.show) ui.kid.kids = !!st.show.kids;
+    if (st.show) { ui.kid.kids = !!st.show.kids; ui.size = st.show.size || ''; }
+    renderSize(it, s, st, ui, refresh);
     $('#shKids .kidpick')?.paint();
     flat.forEach((e) => { const x = st.episodes[e.id]; e.file = x && x.playable ? x.file : null; });
     renderShow(it, s, flat, st, pr, ui, refresh);
-    if (Object.values(st.episodes).some((x) => x.status === 'queued' || x.status === 'downloading')) showTimer = setTimeout(() => current() && refresh(), 3000);
+    const eps = Object.values(st.episodes), loading = eps.some((x) => x.status === 'queued' || x.status === 'downloading');
+    const again = () => { if (!current()) return; if (ui.panel) showTimer = setTimeout(again, 3000); else refresh(); };   // not while choices are being made in the panel
+    if (loading || eps.some((x) => x.shrinking !== undefined)) showTimer = setTimeout(again, loading ? 3000 : 10000);
   };
   await refresh();
   // Whether it is saved with the kids shows: for a monitored show a change applies at once, to episodes from now on.
@@ -244,6 +247,35 @@ async function openShowSheet(it, meta = [it.year || '', it.rating ? '★ ' + it.
   if (!current() || !Object.keys(dates).length) return;
   flat.forEach((e) => { if (dates[e.id]) e.airDate = dates[e.id]; });
   await refresh();
+}
+
+// "file size": for episodes of this show from now on, and a way to shrink the ones already here.
+function renderSize(it, s, st, ui, refresh) {
+  const box = $('#shSize');
+  if (!st.sizes || Parental.locked()) return box.replaceChildren();   // a server from before 2.13.0
+  const old = box.querySelector('select[aria-label="File size of new downloads"]');
+  const sel = el('select', { 'aria-label': 'File size of new downloads' }, ...[['', sizeDefault(st.sizes)], ['original', 'Original size'], ...Object.entries(st.sizes.levels)]
+    .map(([value, textContent]) => el('option', { value, textContent, selected: value === ui.size })));
+  sel.onchange = async () => {
+    const before = ui.size;
+    ui.size = sel.value;
+    if (!ui.mon) return;
+    try { await api(`/api/shows/${encodeURIComponent(it.id)}/size`, { method: 'PUT', body: { size: ui.size } }); toast('Saved for new episodes. Episodes you have stay as they are.'); }
+    catch (e) { ui.size = sel.value = before; toast(e.message, true); }
+  };
+  const have = Object.values(st.episodes).filter((x) => x.status === 'downloaded'), bytes = have.reduce((n, x) => n + (x.size || 0), 0);
+  const open = () => {
+    const mine = s.seasons.filter((se) => se.episodes.some((e) => (st.episodes[e.id] || {}).status === 'downloaded'));
+    const scopes = [{ label: `All downloaded episodes of ${it.name}`, body: { show: it.id } },
+      ...(mine.length > 1 ? mine.map((se) => ({ label: se.season === 0 ? 'Specials' : `Season ${se.season}`, body: { show: it.id, season: se.season } })) : [])];
+    ui.shrink = shrinkPanel(st.sizes, scopes, () => { ui.shrink = null; refresh(); });
+    box.append(ui.shrink); btn.hidden = true;
+  };
+  const btn = have.length ? el('button', { type: 'button', textContent: `make downloaded episodes smaller… (${fmtSize(bytes)})`, hidden: !!ui.shrink, onclick: open }) : null;
+  const pick = el('div', { className: 'kidpick sizepick', role: 'group', 'aria-label': 'File size' }, el('span', { textContent: 'file size' }), sel, btn);
+  // Refreshing must not close the list or the form while they are in use.
+  if (old && (document.activeElement === old || ui.shrink)) { if (document.activeElement !== old) old.closest('.sizepick').replaceWith(pick); return; }
+  box.replaceChildren(pick, ...(ui.shrink ? [ui.shrink] : []));
 }
 
 // The episode to offer first: the one you are part way through, else the one after the last you watched.
@@ -266,11 +298,12 @@ function renderShow(it, s, flat, st, pr, ui, refresh) {
   const watch = (e) => { sheetClose(); playEpisode(it, flat, e); };
   const kids = typeof Parental !== 'undefined' && Parental.locked();   // downloads and monitoring need the PIN
   const nx = upNext(flat, pr);
+  const save = () => ({ seriesId: it.id, kids: ui.kid.kids, size: ui.size });
   $('#shActions').replaceChildren(
     nx ? el('button', { type: 'button', className: 'solid', textContent: nx.label, onclick: () => watch(nx.e) }) : null,
     kids ? null : el('button', { type: 'button', className: mon ? 'mon on' : '', textContent: mon ? `◆ monitoring: ${mon.monitorLabel.toLowerCase()}` : '＋ monitor',
       'aria-expanded': ui.panel, onclick: () => { ui.panel = !ui.panel; renderShow(it, s, flat, st, pr, ui, refresh); } }),
-    kids ? null : el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', seriesId: it.id, kids: ui.kid.kids }, it.name); setTimeout(refresh, 600); } }));
+    kids ? null : el('button', { type: 'button', textContent: `⬇ download all (${flat.length})`, onclick: () => { queue({ type: 'series', ...save() }, it.name); setTimeout(refresh, 600); } }));
 
   const body = [];
   if (ui.panel) body.push(monitorPanel(it, mon, ui, refresh));
@@ -296,7 +329,7 @@ function renderShow(it, s, flat, st, pr, ui, refresh) {
         }) : null,
         el('div', { className: 'st' }, el('b', { textContent: `${label} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'}${have ? ` · ${have} downloaded` : ''}` }),
           aired ? el('small', { textContent: aired }) : null),
-        el('button', { type: 'button', textContent: '⬇ season', onclick: () => { queue({ type: 'season', seriesId: it.id, kids: ui.kid.kids, season: se.season }, `${it.name} ${label.toLowerCase()}`); setTimeout(refresh, 600); } })),
+        el('button', { type: 'button', textContent: '⬇ season', onclick: () => { queue({ type: 'season', ...save(), season: se.season }, `${it.name} ${label.toLowerCase()}`); setTimeout(refresh, 600); } })),
       ...eps.map((e) => epRow(it, e, E[e.id] || {}, pr['e-' + e.id], mon, watch, refresh, ui))));
   }
   $('#shBody').replaceChildren(...body);
@@ -309,7 +342,8 @@ function monToggle(on, partial, label, fn) {
 
 function epRow(it, e, x, p, mon, watch, refresh, ui) {
   const bits = [airedText(e.airDate)].filter(Boolean);
-  if (STATUS_TEXT[x.status]) bits.push(x.status === 'downloading' && x.progress ? `downloading ${Math.floor(x.progress * 100)}%` : STATUS_TEXT[x.status]);
+  if (STATUS_TEXT[x.status]) bits.push(x.status === 'downloading' && x.progress ? `downloading ${Math.floor(x.progress * 100)}%` : STATUS_TEXT[x.status] + (x.size ? ` (${fmtSize(x.size)})` : ''));
+  if (x.shrinking !== undefined) bits.push(x.shrinking ? `shrinking ${Math.floor(x.shrinking * 100)}%` : 'waiting to shrink');
   if (x.status === 'failed' && x.error) bits.push(x.error);
   if (p && p.watched) bits.push('watched');
   else if (p && p.pos >= 15) bits.push(p.dur ? `${Math.max(1, Math.round((p.dur - p.pos) / 60))} min left` : 'started');
@@ -329,7 +363,7 @@ function epRow(it, e, x, p, mon, watch, refresh, ui) {
       } }),
     el('button', { type: 'button', className: 'solid', textContent: '▶', title: x.playable ? 'Watch (downloaded copy)' : 'Watch', 'aria-label': 'Watch episode ' + e.num, onclick: () => watch(e) }),
     x.status === 'downloaded' || x.status === 'queued' || x.status === 'downloading' ? null
-      : el('button', { type: 'button', textContent: '⬇', 'aria-label': 'Download episode ' + e.num, onclick: () => { queue({ type: 'episode', seriesId: it.id, kids: ui.kid.kids, episodeId: e.id }, `${it.name} ${sxe(e)}`); setTimeout(refresh, 600); } }));
+      : el('button', { type: 'button', textContent: '⬇', 'aria-label': 'Download episode ' + e.num, onclick: () => { queue({ type: 'episode', seriesId: it.id, kids: ui.kid.kids, size: ui.size, episodeId: e.id }, `${it.name} ${sxe(e)}`); setTimeout(refresh, 600); } }));
 }
 
 // Sonarr's "Add Series" choices: which episodes, new seasons, specials.
@@ -343,7 +377,7 @@ function monitorPanel(it, mon, ui, refresh) {
   const help = el('p', { className: 'muted', textContent: MONITOR_HELP[monSel.value] || '' });
   monSel.onchange = () => { help.textContent = MONITOR_HELP[monSel.value] || ''; };
   const save = async () => {
-    const body = { id: it.id, monitor: monSel.value, newSeasons: newSel.value, specials: spec.checked, kids: ui.kid.kids };
+    const body = { id: it.id, monitor: monSel.value, newSeasons: newSel.value, specials: spec.checked, kids: ui.kid.kids, size: ui.size };
     try {
       const r = await api(mon ? '/api/shows/' + it.id : '/api/shows', { method: mon ? 'PUT' : 'POST', body });
       toast(`${mon ? 'Monitoring updated' : 'Now monitoring ' + it.name}${r.queued ? ` · ${r.queued} ${r.queued === 1 ? 'episode' : 'episodes'} queued` : ''}`);

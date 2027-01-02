@@ -856,6 +856,8 @@ async function loadSettings() {
   $('#sVodRegion').value = c.vodRegion || 'us'; $('#sVodMain').value = c.vodMainstream || 'mainstream';
   $('#sRelFilter').value = c.releaseFilter || 'studios';
   $('#sRegion').value = c.tmdbRegion || 'US'; $('#sMovieDir').value = c.movieDir || ''; $('#sMovieHrs').value = c.movieCheckHours;
+  $('#sTvSizeBox').hidden = c.tvSize === undefined;   // a server from before 2.13.0
+  $('#sTvSize').value = c.tvSize || '';
   $('#sShrink').value = String(c.shrinkGB || 0);
   if (!$('#sShrink').value) { $('#sShrink').append(el('option', { value: c.shrinkGB, textContent: `Shrink to about ${c.shrinkGB} GB` })); $('#sShrink').value = String(c.shrinkGB); }
   $('#sDir').value = c.recordDir; $('#sRecQ').value = c.recordQuality; $('#sLiveQ').value = c.liveQuality;
@@ -1020,7 +1022,7 @@ async function saveSettings(quiet) {
   const body = {
     source: { type: $('#sType').value, server: $('#sServer').value.trim(), username: $('#sUser').value.trim(), password: $('#sPass').value, m3uUrl: $('#sM3u').value.trim() },
     downloadDir: $('#sDlDir').value.trim(), tmdbKey: $('#sTmdb').value.trim(), clearTmdbKey: $('#sClearTmdb').checked,
-    shrinkGB: +$('#sShrink').value, kidsMovieDir: $('#sKidsMovieDir').value.trim(), kidsTvDir: $('#sKidsTvDir').value.trim(),
+    shrinkGB: +$('#sShrink').value, tvSize: $('#sTvSize').value, kidsMovieDir: $('#sKidsMovieDir').value.trim(), kidsTvDir: $('#sKidsTvDir').value.trim(),
     tvDir: $('#sTvDir').value.trim(), tvSeasonFolders: $('#sTvSeasonF').checked, tvNaming: $('#sTvNaming').value,
     tvMonitor: $('#sTvMonitor').value || 'all', tvNewSeasons: $('#sTvNewSeasons').value || 'all', tvSpecials: $('#sTvSpecials').checked,
     tvUnmonitorDeleted: $('#sTvUnmonDel').checked, tvCheckHours: +$('#sTvHrs').value || 3,

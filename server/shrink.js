@@ -1,9 +1,19 @@
 'use strict';
 // Re-encodes a downloaded video to an H.264/AAC MP4 of about a target size (1080p at most, HDR toned down to SDR).
+const os = require('os');
 const { spawn } = require('child_process');
 
 const TEXT_SUBS = /^(subrip|srt|ass|ssa|mov_text|webvtt|text)$/i;
 const SLACK = 1.1;   // not worth hours of encoding to trim less than 10%
+
+// Sizes that go by running time, so a 20 minute and a 60 minute episode look equally good.
+const LEVELS = {
+  high: { label: 'High', maxHeight: 1080, gbPerHour: 2 },
+  medium: { label: 'Medium', maxHeight: 720, gbPerHour: 1 },
+  small: { label: 'Small', maxHeight: 480, gbPerHour: 0.5 },
+};
+const isLevel = (v) => Object.prototype.hasOwnProperty.call(LEVELS, v);
+const levelBytes = (level, seconds) => Math.round(LEVELS[level].gbPerHour * 1e9 * seconds / 3600);
 
 const needsShrink = (size, targetBytes) => targetBytes > 0 && size > targetBytes * SLACK;
 
@@ -31,10 +41,11 @@ function parseProbe(text) {
 function probe(ffmpegPath, file) {
   return new Promise((resolve, reject) => {
     const p = spawn(ffmpegPath, ['-hide_banner', '-i', file], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    const timer = setTimeout(() => p.kill('SIGKILL'), 30000);   // a damaged file must not hold up the rest
     let out = '';
     p.stderr.on('data', (d) => { if (out.length < 4e6) out += d; });
-    p.on('error', reject);
-    p.on('close', () => resolve(parseProbe(out)));
+    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    p.on('close', () => { clearTimeout(timer); resolve(parseProbe(out)); });
   });
 }
 
@@ -43,14 +54,17 @@ function plan(info, targetBytes) {
   const totalK = (targetBytes * 8 * 0.97) / info.duration / 1000;
   const rate = (a) => { const ch = Math.min(a.channels, 6); return { index: a.index, channels: ch, kbps: ch > 2 ? 384 : ch === 1 ? 96 : 160 }; };
   let audio = info.audio.slice(0, 3).map(rate);
-  if (audio.reduce((n, a) => n + a.kbps, 0) > totalK * 0.25) audio = audio.slice(0, 1).map((a) => ({ ...a, channels: Math.min(a.channels, 2), kbps: 128 }));
+  // Little room: stereo first, then fewer tracks (other languages are worth more than surround sound).
+  const tooMuch = () => audio.reduce((n, a) => n + a.kbps, 0) > totalK * 0.25;
+  if (tooMuch()) audio = audio.map((a) => ({ ...a, channels: Math.min(a.channels, 2), kbps: Math.min(a.kbps, 128) }));
+  while (audio.length > 1 && tooMuch()) audio.pop();
   const videoK = Math.max(300, Math.floor(totalK - audio.reduce((n, a) => n + a.kbps, 0)));
   return { audio, videoK };
 }
 
-function buildArgs({ src, out, info, bitrates, encoder, tonemap }) {
+function buildArgs({ src, out, info, bitrates, encoder, tonemap, maxHeight = 1080 }) {
   const { audio, videoK } = bitrates;
-  const vf = [`scale=w=min(1920\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2`];
+  const vf = [`scale=w=min(${Math.ceil(maxHeight * 8 / 9) * 2}\\,iw):h=min(${maxHeight}\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2`];
   if (tonemap) vf.push('zscale=t=linear:npl=100', 'format=gbrpf32le', 'zscale=p=bt709', 'tonemap=hable:desat=0', 'zscale=t=bt709:m=bt709:r=tv');
   vf.push('format=yuv420p');
   const codec = {
@@ -71,6 +85,7 @@ function buildArgs({ src, out, info, bitrates, encoder, tonemap }) {
 function run(ffmpegPath, args, duration, onProgress, signal) {
   return new Promise((resolve, reject) => {
     const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed: runs at normal priority */ }   // playback and recording go first
     let err = '';
     const kill = () => p.kill('SIGKILL');
     if (signal.aborted) kill(); else signal.addEventListener('abort', kill, { once: true });
@@ -90,17 +105,17 @@ function run(ffmpegPath, args, duration, onProgress, signal) {
 }
 
 // Encode `src` into `out`. Falls back to the CPU encoder, then to no HDR tone mapping, if ffmpeg refuses.
-async function transcode({ ffmpegPath, src, out, info, targetBytes, encoder, onProgress, signal }) {
+async function transcode({ ffmpegPath, src, out, info, targetBytes, maxHeight, encoder, onProgress, signal }) {
   const bitrates = plan(info, targetBytes);
   const attempts = [{ encoder, tonemap: info.hdr }];
   if (encoder !== 'libx264') attempts.push({ encoder: 'libx264', tonemap: info.hdr });
   if (info.hdr) attempts.push({ encoder: 'libx264', tonemap: false });
   let last;
   for (const a of attempts) {
-    try { return await run(ffmpegPath, buildArgs({ src, out, info, bitrates, ...a }), info.duration, onProgress, signal); }
+    try { return await run(ffmpegPath, buildArgs({ src, out, info, bitrates, maxHeight, ...a }), info.duration, onProgress, signal); }
     catch (e) { if (signal.aborted) throw e; last = e; }
   }
   throw last;
 }
 
-module.exports = { needsShrink, parseProbe, probe, plan, transcode };
+module.exports = { LEVELS, isLevel, levelBytes, needsShrink, parseProbe, probe, plan, transcode };

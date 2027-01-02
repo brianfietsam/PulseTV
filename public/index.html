@@ -163,7 +163,7 @@
   <!-- ============ DOWNLOADS ============ -->
   <section id="view-downloads" class="view page" hidden>
     <h1 class="display">downloads</h1>
-    <div class="row"><button type="button" id="dlClear">clear finished</button></div>
+    <div class="row"><button type="button" id="dlClear">clear finished</button><button type="button" id="dlStopShrink" hidden>stop shrinking</button></div>
     <p id="dlSpace" class="muted"></p>
     <div id="dlJobs"></div>
     <div id="dlPartialBox" hidden>
@@ -171,6 +171,7 @@
       <div id="dlPartials"></div>
     </div>
     <h2 class="sub">saved files</h2>
+    <div id="dlShrink"></div>
     <div id="dlFiles"></div>
   </section>
 
@@ -264,7 +265,7 @@
       <label>Download folder (movies)
         <span class="row"><input id="sDlDir"><button type="button" id="browseDl" hidden>browse…</button></span>
       </label>
-      <label>Downloaded file size
+      <label>Downloaded file size (movies)
         <select id="sShrink"><option value="0">Keep original size</option><option value="5">Shrink to about 5 GB</option></select>
       </label>
       <p class="muted">Original movies are often 10–40 GB. Shrinking re-encodes each large download to a 1080p MP4 after it arrives, using the Encoder chosen below (a GPU encoder is much faster). The drive needs room for the original while this runs.</p>
@@ -313,6 +314,18 @@
         </select>
       </label>
       <p class="muted">Applies to new downloads. Episodes you already have keep their names and are still recognized.</p>
+      <div id="sTvSizeBox">
+        <label>Episode file size
+          <select id="sTvSize">
+            <option value="">Same as movies (above)</option>
+            <option value="original">Keep original size</option>
+            <option value="high">High: 1080p, about 2 GB an hour</option>
+            <option value="medium">Medium: 720p, about 1 GB an hour</option>
+            <option value="small">Small: 480p, about 0.5 GB an hour</option>
+          </select>
+        </label>
+        <p class="muted">Larger episodes are re-encoded to an MP4 of this size after they arrive; smaller ones are left alone. Each show can have its own size: open it and change “file size”. To shrink episodes you already have, use “make files smaller” under Downloads.</p>
+      </div>
       <label>Monitor for newly added shows <select id="sTvMonitor"></select></label>
       <label>Monitor new seasons <select id="sTvNewSeasons"></select></label>
       <label class="chk"><input id="sTvSpecials" type="checkbox"><span>Monitor specials (season 0)</span></label>
@@ -457,6 +470,7 @@
         <p id="shMeta" class="muted"></p>
         <div id="shActions"></div>
         <div id="shKids"></div>
+        <div id="shSize"></div>
       </div>
     </div>
     <p id="shPlot"></p>

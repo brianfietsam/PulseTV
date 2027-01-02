@@ -158,6 +158,7 @@ function startMock(port = 9099, ffmpeg = 'ffmpeg', { rich = false } = {}) {
       return res.end('{}');
     }
     if (u.pathname.startsWith('/movie/u/p/') || u.pathname.startsWith('/series/u/p/')) {
+      if (srv.video) { res.writeHead(200, { 'Content-Length': srv.video.length }); return void setTimeout(() => res.end(srv.video), srv.slow || 0); }   // a real file to shrink
       if (u.pathname.endsWith('.mkv')) {            // a real (short) Matroska file so the HLS conversion path can be tested
         res.writeHead(200, { 'Content-Type': 'video/x-matroska' });
         const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=3', '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'ac3', '-f', 'matroska', 'pipe:1'], { windowsHide: true });

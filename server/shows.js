@@ -4,6 +4,7 @@
 // Downloads go through the normal download queue, so they show up (and can be cancelled) in the Downloads tab.
 const fs = require('fs');
 const path = require('path');
+const { cleanSize } = require('./downloads');
 
 // Same choices as Sonarr's "Monitor" list when adding a series, adapted to a provider library.
 const MONITOR = {
@@ -21,6 +22,7 @@ const NEW_SEASONS = { all: 'All new seasons', none: 'No new seasons' };
 const ACTIVE = ['queued', 'downloading', 'shrink-queued', 'shrinking'];
 const RECENT_MS = 90 * 86400000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return 0; } };
 const exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 const asMp4 = (f) => f.replace(/\.[^.\\/]+$/, '') + '.mp4';
 
@@ -144,6 +146,7 @@ class Shows {
     if (!s) { s = { id: String(id), addedAt: Date.now(), got: {} }; this.items.push(s); }
     Object.assign(s, { name: show.name, year: show.year, logo: show.logo });
     if (opts.kids !== undefined) s.kids = !!opts.kids;
+    if (opts.size !== undefined) s.size = cleanSize(opts.size);
     this._apply(s, show, o);
     this.save();
     const queued = opts.search === false ? 0 : await this._search(s, show);
@@ -164,6 +167,31 @@ class Shows {
     s.kids = !!on;
     this.save();
     return this.pub(s);
+  }
+
+  // File size for episodes from now on, including those still on their way ('' = as in Settings).
+  setSize(id, size) {
+    const s = this.get(id);
+    if (!s) throw new Error('This show is not monitored');
+    s.size = cleanSize(size);
+    this.save();
+    this.downloads.resize(id, s.size);
+    return this.pub(s);
+  }
+
+  // The episodes on disk, of one season or all.
+  files(show, season = null) {
+    const s = this.get(show.id);
+    return show.seasons.filter((se) => season === null || se.season === +season).flatMap((se) => se.episodes.map((e) => this.fileOf(show, se.season, e, s))).filter(Boolean);
+  }
+
+  // A file got another name (shrinking makes it an .mp4): keep track of it, so it does not look deleted.
+  relocate(from, to) {
+    const old = this.downloads.relOf(from), rel = this.downloads.relOf(to);
+    if (!old || !rel || old === rel) return;
+    let changed = false;
+    for (const s of this.items) for (const [id, f] of Object.entries(s.got || {})) if (f === old) { s.got[id] = rel; changed = true; }
+    if (changed) this.save();
   }
 
   async setSeason(id, season, on) {
@@ -208,7 +236,7 @@ class Shows {
     s.snap = { id: show.id, name: show.name, year: show.year, logo: show.logo, seasons: show.seasons };   // for counts without asking the provider
     this.save();
     if (!want.length) return 0;
-    const jobs = await this.downloads.addEpisodes(s.id, { episodeIds: want, origin: 'shows', show, kids: !!s.kids });
+    const jobs = await this.downloads.addEpisodes(s.id, { episodeIds: want, origin: 'shows', show, kids: !!s.kids, size: s.size });
     return jobs.filter((j) => j.status === 'queued' || j.status === 'downloading').length;
   }
 
@@ -254,7 +282,7 @@ class Shows {
   // Per-episode status for a show (monitored or not): downloaded / downloading / queued / failed / missing / unmonitored.
   episodes(show) {
     const s = this.get(show.id);
-    const out = {};
+    const out = {}, shrinking = this.downloads.shrinkingFiles();
     for (const se of show.seasons) for (const e of se.episodes) {
       const f = this.fileOf(show, se.season, e, s);
       const job = this._jobOf(show, se.season, e);
@@ -264,14 +292,15 @@ class Shows {
       else if (job && ['queued', 'downloading', 'failed'].includes(job.status)) status = job.status;
       else status = monitored ? 'missing' : 'unmonitored';
       const rel = f ? this.downloads.relOf(f) : null;
-      out[e.id] = { status, monitored, file: rel, playable: !!rel && /\.(mp4|m4v|webm)$/i.test(rel), progress: job && job.total ? job.bytes / job.total : 0, error: job && job.status === 'failed' ? job.error : '' };
+      out[e.id] = { status, monitored, file: rel, playable: !!rel && /\.(mp4|m4v|webm)$/i.test(rel), progress: job && job.total ? job.bytes / job.total : 0, error: job && job.status === 'failed' ? job.error : '',
+        ...(f ? { size: sizeOf(f) } : {}), ...(f && shrinking.has(path.resolve(f)) ? { shrinking: shrinking.get(path.resolve(f)) } : {}) };
     }
     return out;
   }
 
   pub(s, show) {
     const out = { id: s.id, name: s.name, year: s.year, logo: s.logo, monitor: s.monitor, monitorLabel: MONITOR[s.monitor],
-      newSeasons: s.newSeasons, specials: s.specials, kids: !!s.kids, seasons: s.seasons, addedAt: s.addedAt, lastSearch: s.lastSearch || 0, lastError: s.lastError || null };
+      newSeasons: s.newSeasons, specials: s.specials, kids: !!s.kids, size: s.size || '', seasons: s.seasons, addedAt: s.addedAt, lastSearch: s.lastSearch || 0, lastError: s.lastError || null };
     if (show) {
       const st = Object.values(this.episodes(show));
       out.counts = {

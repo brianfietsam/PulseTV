@@ -40,6 +40,8 @@ jobs:
         run: node test/movies.js
       - name: Continue watching, and replacing or deleting a downloaded movie
         run: node test/replace.js
+      - name: Smaller file sizes for tv shows and files already downloaded
+        run: node test/sizes.js
       - name: End-to-end tests (mock Xtream + mock TMDB)
         run: node test/e2e.js
       - name: Remote access tests (mock Firebase, tunnel, pairing, sessions, updates)
