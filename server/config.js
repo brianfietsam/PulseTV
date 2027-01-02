@@ -29,6 +29,7 @@ const DEFAULTS = {
   tvSpecials: false,         // monitor season 0 (specials)
   tvCheckHours: 3,           // how often monitored shows are checked for new episodes
   tvUnmonitorDeleted: true,  // an episode you delete is not downloaded again
+  tvSize: '',                // file size of new TV episodes: '' (as for movies: shrinkGB) | original | high | medium | small (server/shrink.js)
   shrinkGB: 0,               // re-encode downloads larger than this many GB down to about that size (0 = keep original)
   tmdbKey: '',               // themoviedb.org API key (v3) or read access token (v4): release lists + box-office sorting
   tmdbBase: '',              // blank = https://api.themoviedb.org/3 (override for testing)

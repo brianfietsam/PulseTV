@@ -405,7 +405,61 @@ export async function signOut() { user = null; sessionStorage.removeItem('fake-u
     await page.click('#shKids button:text-is("TV Shows")');
     await page.waitForFunction(() => /will be saved in TV Shows/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
     ok((await (await fetch(`http://127.0.0.1:${port}/api/shows`)).json()).items[0].kids === false, 'show sheet: switching a monitored show applies at once');
-    await fetch(`http://127.0.0.1:${port}/api/shows/7`, { method: 'DELETE' });
+    // file size: for new episodes of the show, and for the ones already here
+    {
+      const showNow = async () => (await fetch(`http://127.0.0.1:${port}/api/shows/7`)).json();
+      await page.selectOption('#shSize select', 'medium');
+      await page.waitForFunction(() => /Saved for new episodes/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
+      ok((await showNow()).show.size === 'medium', 'show sheet: the file size of a monitored show is saved at once');
+      await fetch(`http://127.0.0.1:${port}/api/shows/7`, { method: 'DELETE' });
+
+      const dir = path.join(tmp, 'media', 'TV Shows', 'Space Show', 'Season 01'), big = path.join(dir, 'Space Show - S01E01 - Pilot.mkv');
+      fs.mkdirSync(dir, { recursive: true });
+      const made = require('child_process').spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25:duration=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '8M', '-minrate', '8M', '-maxrate', '8M', '-bufsize', '2M', '-x264-params', 'nal-hrd=cbr', '-y', big]);
+      const old = made.status === 0 ? fs.statSync(big).size : 0;
+      fs.renameSync(big, big.replace(/mkv$/, 'mp4'));                      // the provider calls this episode an mp4
+      const file = big.replace(/mkv$/, 'mp4');
+      await page.click('#shClose');
+      await page.evaluate(() => openShowSheet({ id: '7', name: 'Space Show', year: 2021 }));
+      await page.click('#shSize button:has-text("make downloaded episodes smaller")', { timeout: 30000 });
+      await page.waitForFunction(() => /1 file: 6 MB → about 2 MB/.test(document.querySelector('.shrinkpanel')?.textContent), null, { timeout: 30000 });
+      await shot('show-size');
+      await page.setViewportSize({ width: 390, height: 780 }); await page.locator('.shrinkpanel').scrollIntoViewIfNeeded(); await shot('show-size-phone');
+      ok(await page.evaluate(() => document.querySelector('#sheet .sh-in').scrollWidth <= document.querySelector('#sheet .sh-in').clientWidth), 'show sheet: says what shrinking saves, and fits a phone');
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.selectOption('.shrinkpanel select[aria-label="Make them"]', 'small');
+      await page.waitForSelector('.shrinkpanel button:text-is("start"):not([disabled])', { timeout: 30000 });
+      const asked = page.waitForEvent('dialog').then(async (d) => { const t = d.message(); await d.accept(); return t; });
+      await page.click('.shrinkpanel button:text-is("start")');
+      ok(/cannot be undone/.test(await asked), 'shrinking asks first');
+      for (let i = 0; i < 120 && fs.statSync(file).size === old; i++) await page.waitForTimeout(250);
+      ok(fs.statSync(file).size < old / 4, `the downloaded episode went from ${old} to ${fs.statSync(file).size} bytes`);
+      await page.click('#shClose');
+
+      await page.click('#pivot [data-view="downloads"]');
+      await page.click('#dlShrink button:has-text("make files smaller")', { timeout: 30000 });
+      await page.waitForFunction(() => /already that small|could not be read/.test(document.querySelector('.shrinkpanel')?.textContent), null, { timeout: 30000 });
+      const scopes = await page.$$eval('.shrinkpanel select[aria-label="Which files"] option', (o) => o.map((x) => x.textContent));
+      ok(scopes[0] === 'All TV shows' && scopes.includes('Everything downloaded') && scopes.includes('Space Show'), 'downloads: shrink all shows, everything or one show: ' + scopes);
+      if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'downloads-size.png') });
+      await page.click('.shrinkpanel button:text-is("cancel")');
+      await page.waitForSelector('#dlShrink button:has-text("make files smaller")');
+      await page.click('#dlFiles .item:has-text("S01E01") button:text-is("shrink")');
+      await page.waitForFunction(() => /Nothing here to make smaller|→ about/.test(document.querySelector('.shrinkpanel')?.textContent), null, { timeout: 30000 });
+      ok(/S01E01 - Pilot\.mp4/.test(await page.textContent('.shrinkpanel')), 'downloads: one file can be shrunk');
+      await page.click('.shrinkpanel button:text-is("cancel")');
+
+      await page.click('#pivot [data-view="settings"]');
+      await page.waitForFunction(() => document.querySelector('#sDlDir').value, null, { timeout: 30000 });
+      await page.selectOption('#sTvSize', 'high');
+      if (process.env.SHOT_DIR) { await page.locator('#sTvSizeBox').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'settings-size.png') }); }
+      await page.evaluate(() => saveSettings());
+      ok((await (await fetch(`http://127.0.0.1:${port}/api/settings`)).json()).tvSize === 'high', 'settings: episode file size is saved');
+      await local('/api/settings', { tvSize: '' });
+      fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+      await page.click('#pivot [data-view="movies"]');
+      await page.click('#mvLists [data-list="library"]');
+    }
 
     await page.evaluate(() => openRelease({ id: 603, title: 'Big Blockbuster', overview: 'x' }));
     await picked('Movies');

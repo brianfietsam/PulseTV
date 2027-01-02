@@ -16,8 +16,12 @@ const KEEP_FINISHED = 500;
 const VIDEO = /\.(mp4|mkv|avi|mov|m4v|ts|webm)$/i;
 const SHRINK_PART = '.shrink.part';
 const MOVIES = 'Movies', TV = 'TV Shows';
+const SIZES = ['original', ...Object.keys(shrink.LEVELS)];   // what can be picked for a download; '' = as in Settings
+const cleanSize = (v) => (SIZES.includes(v) ? v : '');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BUSY = ['EBUSY', 'EPERM', 'EACCES'];   // Windows, while something has the file open
 const ACTIVE = new Set(['queued', 'downloading', 'shrink-queued', 'shrinking']);
-const gb = (n) => (n / 1e9).toFixed(1) + ' GB';
+const gb = (n) => (n < 1e9 ? Math.round(n / 1e6) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
 const asMp4 = (f) => f.replace(/\.[^.\\/]+$/, '') + '.mp4';
 const remove = (f) => { try { fs.unlinkSync(f); } catch { /* not there */ } };
 // "4K: Dune" and "ALT: Dune" are cleaned to ": Dune" and "ALT: Dune": a replacement is named like the regular copy.
@@ -38,6 +42,7 @@ class Downloads {
     this.file = path.join(dataDir, 'downloads.json');
     this.stopped = false; this.shrinking = null;
     this.ctl = new Map();         // job id -> AbortController
+    this.durations = new Map();   // file|size|mtime -> seconds (0 = unreadable)
     this.onShrunk = null;         // (oldPath, newPath) => void
     this.onReplaced = null;       // (oldPath, newPath or null, job or null) => void, once a movie file was replaced or deleted
     this.onFinished = null;       // (job) => void, once a download is complete on disk
@@ -57,6 +62,13 @@ class Downloads {
   root() { return this.cfg.get().downloadDir; }
   tvRoot() { const c = this.cfg.get(); return (c.tvDir || '').trim() || path.join(c.downloadDir, TV); }
   targetBytes() { return (+this.cfg.get().shrinkGB || 0) * 1e9; }
+  // The size a finished download is brought down to: what was picked for it, else the setting for its kind.
+  _sizeFor(j) { return cleanSize(j.size) || (j.source && j.source.type === 'episode' ? cleanSize(this.cfg.get().tvSize) : ''); }
+  // For the page: the choices, and what "as in Settings" means for tv shows right now.
+  sizes() {
+    return { levels: Object.fromEntries(Object.entries(shrink.LEVELS).map(([k, l]) => [k, `${l.label}: ${l.maxHeight}p, about ${l.gbPerHour} GB an hour`])),
+      tv: cleanSize(this.cfg.get().tvSize), shrinkGB: +this.cfg.get().shrinkGB || 0 };
+  }
   freeSpace() { return freeBytes(this.root()); }
   freeSpaceTv() { return freeBytes(this.tvRoot()); }
   // The folders that have their own prefix, then the Download folder itself (no prefix).
@@ -143,7 +155,7 @@ class Downloads {
     return this._add({ title: named.title, rel, source: { type: 'movie', id: copy.id, ext: copy.ext }, replaces: files, from: String(m.id), full });
   }
 
-  async addEpisodes(seriesId, { season, episodeId, episodeIds, origin, show, kids = false } = {}) {
+  async addEpisodes(seriesId, { season, episodeId, episodeIds, origin, show, kids = false, size = '' } = {}) {
     show = show || await this.vod.series(seriesId);
     const only = episodeIds ? new Set(episodeIds.map(String)) : null;
     const out = [];
@@ -154,7 +166,7 @@ class Downloads {
         if (only && !only.has(e.id)) continue;
         out.push(this._add({
           title: `${show.name} S${pad(s.season)}E${pad(e.num)}${e.title ? ' ' + e.title : ''}`,
-          rel: this.episodeRel(show, s.season, e, kids), alt: this.episodeRel(show, s.season, e, !kids), source: { type: 'episode', id: e.id, ext: e.ext, seriesId: String(seriesId) }, origin,
+          rel: this.episodeRel(show, s.season, e, kids), alt: this.episodeRel(show, s.season, e, !kids), source: { type: 'episode', id: e.id, ext: e.ext, seriesId: String(seriesId) }, origin, size,
         }));
       }
     }
@@ -166,16 +178,17 @@ class Downloads {
     return { id: crypto.randomBytes(4).toString('hex'), status: 'queued', bytes: 0, total: 0, error: '', note: '', progress: 0, at: Date.now(), ...fields };
   }
 
-  _add({ title, rel, alt, source, origin, replaces, from, full }) {
+  _add({ title, rel, alt, source, origin, replaces, from, full, size }) {
+    size = cleanSize(size);
     const file = this.abs(rel), files = alt ? [file, this.abs(alt)] : [file];
     const dup = this.jobs.find((j) => files.includes(j.file) && ACTIVE.has(j.status));
-    if (dup) return this.pub(dup);
+    if (dup) { if (size && ['queued', 'downloading'].includes(dup.status)) dup.size = size; return this.pub(dup); }
     // Asking again replaces the failed attempt. What it saved so far only fits the very same copy.
     const failed = this.jobs.filter((j) => files.includes(j.file) && j.status === 'failed');
     for (const j of failed) if (replaces || !j.source || j.source.type !== source.type || String(j.source.id) !== String(source.id)) remove(j.file + '.part');
     if (replaces) remove(file + '.part');
     this.jobs = this.jobs.filter((j) => !failed.includes(j));
-    const job = this._job({ title, rel, file, source, account: this._account(), ...(origin ? { origin } : {}), ...(replaces ? { replaces, from } : {}), ...(full ? { full } : {}) });
+    const job = this._job({ title, rel, file, source, account: this._account(), ...(origin ? { origin } : {}), ...(replaces ? { replaces, from } : {}), ...(full ? { full } : {}), ...(size ? { size } : {}) });
     const have = !replaces && files.flatMap((f) => [f, asMp4(f)]).find((f) => fs.existsSync(f));      // a shrunk copy ends in .mp4
     if (have) {
       Object.assign(job, { status: 'done', note: 'already downloaded', bytes: sizeOf(have) });
@@ -260,8 +273,13 @@ class Downloads {
     fs.renameSync(part, j.file);
     j.bytes = j.total = sizeOf(j.file);
     if (j.replaces) this._dropReplaced(j);
-    j.targetBytes = j.full ? 0 : this.targetBytes();
-    j.status = shrink.needsShrink(j.bytes, j.targetBytes) ? 'shrink-queued' : 'done';
+    const size = j.full ? 'original' : this._sizeFor(j);
+    if (shrink.isLevel(size)) {          // goes by running time, which is read when its turn comes
+      j.size = size; j.targetBytes = 0; j.status = 'shrink-queued';
+    } else {
+      j.targetBytes = size === 'original' ? 0 : this.targetBytes();
+      j.status = shrink.needsShrink(j.bytes, j.targetBytes) ? 'shrink-queued' : 'done';
+    }
     if (this.onFinished) { try { this.onFinished(j); } catch (e) { console.error('onFinished:', e.message); } }
   }
 
@@ -284,18 +302,80 @@ class Downloads {
   // Shrink a file that is already on disk; used for watchlist downloads and the "shrink" button.
   queueShrink(file, targetBytes = this.targetBytes()) {
     if (!shrink.needsShrink(sizeOf(file), targetBytes)) return null;
-    const dup = this.jobs.find((j) => j.file === file && ACTIVE.has(j.status));
-    if (dup) return this.pub(dup);
-    const rel = this.relOf(file);
-    const job = this._job({
-      title: path.basename(file).replace(/\.[^.]+$/, ''), rel: rel || path.basename(file),
-      file, status: 'shrink-queued', bytes: sizeOf(file), total: sizeOf(file), targetBytes,
-    });
-    this.jobs.unshift(job);
+    const job = this._queueShrink(file, { targetBytes });
     this.save();
     this._pumpShrink();
     return this.pub(job);
   }
+  _queueShrink(file, { targetBytes, size = '' }) {
+    const dup = this.jobs.find((j) => samePath(j.file, file) && ACTIVE.has(j.status));
+    if (dup) {
+      if (dup.status === 'shrink-queued') Object.assign(dup, { targetBytes, size });   // still waiting: the latest choice counts
+      return dup;
+    }
+    const bytes = sizeOf(file);
+    const job = this._job({ title: path.basename(file).replace(/\.[^.]+$/, ''), rel: this.relOf(file) || path.basename(file), file, status: 'shrink-queued', bytes, total: bytes, targetBytes, ...(size ? { size } : {}) });
+    this.jobs.unshift(job);
+    return job;
+  }
+
+  // Running time of a file in seconds (0 = unreadable), remembered while the file stays the same.
+  async _duration(ffmpegPath, file) {
+    let st; try { st = fs.statSync(file); } catch { return 0; }
+    const key = `${file}|${st.size}|${st.mtimeMs}`;
+    if (!this.durations.has(key)) {
+      const info = await shrink.probe(ffmpegPath, file);
+      if (this.durations.size > 20000) this.durations.clear();
+      this.durations.set(key, info.video === null ? 0 : info.duration);
+    }
+    return this.durations.get(key);
+  }
+
+  // Bring files that are already on disk down to a size level. dry: only say what it would save.
+  async shrinkFiles(files, size, { dry = false } = {}) {
+    if (!shrink.isLevel(size)) throw Object.assign(new Error('Pick a size'), { status: 400 });
+    const ff = this.getFfmpeg();
+    if (!ff) throw new Error('ffmpeg not found. Set its path in Settings.');
+    const arriving = new Set(this.jobs.filter((j) => ['queued', 'downloading', 'shrinking'].includes(j.status)).map((j) => path.resolve(j.file)));   // never what is being written or encoded
+    const todo = [...new Set(files.map((f) => path.resolve(f)))].filter((f) => !arriving.has(f));
+    const out = { files: 0, before: 0, after: 0, small: 0, unreadable: 0, busy: files.length - todo.length, queued: 0 };
+    const pick = [];
+    let next = 0;
+    await Promise.all([1, 2, 3, 4].map(async () => {
+      while (next < todo.length) {
+        const at = next++, file = todo[at];
+        const sec = await this._duration(ff.path, file), bytes = sizeOf(file);
+        if (!sec) { out.unreadable++; continue; }
+        const targetBytes = shrink.levelBytes(size, sec);
+        if (!shrink.needsShrink(bytes, targetBytes)) { out.small++; continue; }
+        out.files++; out.before += bytes; out.after += targetBytes;
+        pick[at] = { file, targetBytes };
+      }
+    }));
+    if (dry || this.stopped) return out;
+    for (const p of pick.filter(Boolean)) { this._queueShrink(p.file, { targetBytes: p.targetBytes, size }); out.queued++; }
+    this.save();
+    this._pumpShrink();
+    return out;
+  }
+
+  // Stop all shrinking, running and waiting. Every file not finished yet keeps its original.
+  stopShrinking() {
+    const all = this.jobs.filter((j) => j.status === 'shrink-queued' || j.status === 'shrinking');
+    for (const j of all) { j.status = 'done'; j.note = 'shrinking cancelled; original kept'; }
+    this.jobs = this.jobs.filter((j) => !all.includes(j) || j.source);   // files you had before: no need to list them
+    if (this.shrinking) this.shrinking.ctl.abort();
+    this.save();
+    return all.length;
+  }
+
+  // Another size was picked for a show: what is still on its way follows.
+  resize(seriesId, size) {
+    for (const j of this.jobs) if (['queued', 'downloading'].includes(j.status) && j.source && j.source.seriesId === String(seriesId)) j.size = cleanSize(size);
+    this.save();
+  }
+  // Files being shrunk or waiting for it: resolved path -> progress (0 = waiting).
+  shrinkingFiles() { return new Map(this.jobs.filter((j) => j.status === 'shrink-queued' || j.status === 'shrinking').map((j) => [path.resolve(j.file), j.status === 'shrinking' ? j.progress : 0])); }
 
   _pumpShrink() {
     if (this.stopped || this.shrinking) return;
@@ -319,10 +399,15 @@ class Downloads {
     if (!before) throw new Error('file is missing');
     const info = await shrink.probe(ff.path, j.file);
     if (!info.duration || info.video === null) throw new Error('unreadable video');
+    const level = shrink.isLevel(j.size) ? shrink.LEVELS[j.size] : null;
+    if (level) {
+      j.targetBytes = shrink.levelBytes(j.size, info.duration);
+      if (!shrink.needsShrink(before, j.targetBytes)) return '';     // arrived small enough
+    }
     const free = freeBytes(path.dirname(j.file));
     if (free !== null && free < j.targetBytes * 1.15 + 200e6) throw new Error(`not enough free disk space, ${gb(free)} left`);
     await shrink.transcode({
-      ffmpegPath: ff.path, src: j.file, out: tmp, info, targetBytes: j.targetBytes, encoder: this.cfg.get().encoder, signal,
+      ffmpegPath: ff.path, src: j.file, out: tmp, info, targetBytes: j.targetBytes, maxHeight: level ? level.maxHeight : 1080, encoder: this.cfg.get().encoder, signal,
       onProgress: (p) => { j.progress = p; },
     });
     // Never delete the original unless the new file is complete.
@@ -334,11 +419,23 @@ class Downloads {
     const old = j.file;
     let out = asMp4(old);
     for (let n = 2; out !== old && fs.existsSync(out); n++) out = `${asMp4(old).slice(0, -4)} (${n}).mp4`;
-    fs.renameSync(tmp, out);
-    if (out !== old) remove(old);
+    await this._patiently(() => { signal.throwIfAborted(); fs.renameSync(tmp, out); });
     j.file = out; j.rel = this.relOf(out) || path.join(path.dirname(j.rel), path.basename(out)); j.bytes = j.total = after; j.progress = 1;
-    if (this.onShrunk) this.onShrunk(old, out);
-    return `shrunk from ${gb(before)} to ${gb(after)}`;
+    j.status = 'done'; j.note = `shrunk from ${gb(before)} to ${gb(after)}`;      // from here on there is nothing left to cancel
+    if (this.onShrunk) { try { this.onShrunk(old, out); } catch (e) { console.error('onShrunk:', e.message); } }
+    if (out !== old) {
+      try { await this._patiently(() => fs.unlinkSync(old)); }
+      catch (e) { if (e.code !== 'ENOENT') j.note += `; the original could not be deleted (${BUSY.includes(e.code) ? 'it was in use' : e.message})`; }
+    }
+    return j.note;
+  }
+
+  // Windows keeps a file busy while something plays it, and for a moment after.
+  async _patiently(fn) {
+    for (let n = 0; ; n++) {
+      try { return fn(); } catch (e) { if (n >= 8 || !BUSY.includes(e.code)) throw e; }
+      await sleep(250);
+    }
   }
 
   // ---- managing the queue ----
@@ -430,7 +527,8 @@ class Downloads {
   }
 
   // Find the provider title that produced this partial file and queue it again.
-  async resumePartial(rel) {
+  // showSize: (series id) => the size picked for that show.
+  async resumePartial(rel, showSize = () => '') {
     const part = this.resolve(rel);
     if (!part || !part.endsWith('.part') || part.endsWith('.watch.part')) throw new Error('Partial download not found');
     const wanted = this.relOf(part.slice(0, -5));
@@ -451,7 +549,7 @@ class Downloads {
     }
     if (!found.length) throw new Error('Could not find this title on your provider. Search for it and download it again.');
     if (found.length > 1) remove(part);   // several copies share the name: appending to the wrong one would corrupt it
-    return this._add({ title: found[0].title, rel: wanted, source: found[0].source });
+    return this._add({ title: found[0].title, rel: wanted, source: found[0].source, size: showSize(found[0].source.seriesId) });
   }
 
   // Resolve a client-supplied relative path, refusing anything outside the download folder.
@@ -480,13 +578,9 @@ class Downloads {
   async removeMovie(files) {
     for (const f of files) {
       this.forget(f);
-      for (let n = 0; ; n++) {
-        try { this._unlink(f); break; }
-        catch (e) {
-          if (e.code === 'ENOENT') break;
-          if (n >= 8 || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(`Could not delete ${path.basename(f)}: ${e.code === 'EBUSY' || e.code === 'EPERM' ? 'it is in use. Stop playing it and try again.' : e.message}`);
-          await new Promise((r) => setTimeout(r, 250));
-        }
+      try { await this._patiently(() => this._unlink(f)); }
+      catch (e) {
+        if (e.code !== 'ENOENT') throw new Error(`Could not delete ${path.basename(f)}: ${e.code === 'EBUSY' || e.code === 'EPERM' ? 'it is in use. Stop playing it and try again.' : e.message}`);
       }
       this._forgetDone(f);
       if (this.onReplaced) this.onReplaced(f, null, null);
@@ -527,4 +621,4 @@ class Downloads {
   }
 }
 
-module.exports = { Downloads };
+module.exports = { Downloads, SIZES, cleanSize };

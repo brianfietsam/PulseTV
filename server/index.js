@@ -11,7 +11,7 @@ const { Recorder } = require('./recorder');
 const { Live } = require('./live');
 const { Scheduler } = require('./scheduler');
 const { Epg } = require('./epg');
-const { Downloads } = require('./downloads');
+const { Downloads, SIZES, cleanSize } = require('./downloads');
 const { findFfmpeg, listEncoders } = require('./ffmpeg');
 const { Tmdb } = require('./tmdb');
 const { TvDiscover, MovieDiscover } = require('./discover');
@@ -76,7 +76,7 @@ async function start({ dataDir, port, shell }) {
     watchlist.replaced(from, to, job && { streamId: job.source.id, name: job.title, ext: job.source.ext });
     if (job) progress.move('m-' + job.from, 'm-' + job.source.id);
   };
-  downloads.onShrunk = (from, to) => watchlist.relocate(from, to);
+  downloads.onShrunk = (from, to) => { watchlist.relocate(from, to); shows.relocate(from, to); };
   const desktopToken = crypto.randomBytes(16).toString('hex');
 
   // 'luxxetv-ok' predates the PrimeTV rename: changing it would sign every browser out.
@@ -468,29 +468,47 @@ async function start({ dataDir, port, shell }) {
     const slow = new Promise((r) => { t = setTimeout(r, 8000, { kids: false }); });   // TMDB is slow: do not hold up the download
     try { return (await Promise.race([audience(kind, id), slow])).kids; } catch { return false; } finally { clearTimeout(t); }
   };
+  const showSize = (id) => (shows.get(id) || {}).size || '';   // the file size picked for a monitored show
   app.post('/api/downloads', noKids, wrap(async (req, res) => {
     const b = req.body || {};
     const kids = await wantKids(b.type === 'movie' ? 'movies' : 'series', b.type === 'movie' ? b.id : b.seriesId, b.kids);
+    const size = b.size !== undefined ? cleanSize(b.size) : showSize(b.seriesId);
     let jobs;
     if (b.type === 'movie') jobs = await downloads.addMovie(b.id, { kids });
-    else if (b.type === 'season') jobs = await downloads.addEpisodes(b.seriesId, { season: b.season, kids });
-    else if (b.type === 'series') jobs = await downloads.addEpisodes(b.seriesId, { kids });
-    else if (b.type === 'episode') jobs = await downloads.addEpisodes(b.seriesId, { episodeId: b.episodeId, kids });
+    else if (b.type === 'season') jobs = await downloads.addEpisodes(b.seriesId, { season: b.season, kids, size });
+    else if (b.type === 'series') jobs = await downloads.addEpisodes(b.seriesId, { kids, size });
+    else if (b.type === 'episode') jobs = await downloads.addEpisodes(b.seriesId, { episodeId: b.episodeId, kids, size });
     else return res.status(400).json({ error: 'Unknown download type' });
     res.json({ queued: jobs.length, jobs, kids });
   }));
   app.get('/api/downloads', (req, res) => res.json({
     jobs: downloads.list(), files: downloads.files(movieIds()), partials: downloads.partials(watchlist.partFiles()), free: downloads.freeSpace(), freeTv: downloads.freeSpaceTv(),
     watch: watchlist.list().filter((w) => ['queued', 'downloading', 'failed'].includes(w.status)),   // shown in the same queue
+    sizes: downloads.sizes(),
   }));
-  app.post('/api/downloads/shrink', wrap(async (req, res) => {
-    const f = downloads.resolve(req.body.f);
+  // Make files you already have smaller. With a size (high, medium, small): one file { f }, folders { under: [...] }
+  // or a show { show, season }; dry: true only says what it would save. Without one: { f } to the size in Settings.
+  app.post('/api/downloads/shrink', noKids, wrap(async (req, res) => {
+    const b = req.body || {};
+    if (b.size) {
+      let files;
+      if (b.show) files = shows.files(await vod.series(String(b.show)), b.season ?? null);
+      else if (Array.isArray(b.under)) {
+        const under = b.under.map((u) => String(u).replace(/\/+$/, ''));
+        files = downloads.files().filter((f) => under.some((u) => !u || f.rel.startsWith(u + '/'))).map((f) => downloads.resolve(f.rel));
+      } else files = [downloads.resolve(b.f)].filter((f) => f && !f.endsWith('.part'));
+      files = files.filter(Boolean);
+      if (!files.length) return res.status(404).json({ error: 'Nothing downloaded here' });
+      return res.json(await downloads.shrinkFiles(files, b.size, { dry: !!b.dry }));
+    }
+    const f = downloads.resolve(b.f);
     if (!f || f.endsWith('.part')) return res.status(404).json({ error: 'not found' });
     const job = downloads.queueShrink(f, downloads.targetBytes() || 5e9);
     if (!job) return res.status(400).json({ error: 'This file is already small enough' });
     res.json(job);
   }));
-  app.post('/api/downloads/partial/resume', wrap(async (req, res) => res.json(await downloads.resumePartial(req.body.f))));
+  app.post('/api/downloads/shrink/stop', noKids, (req, res) => res.json({ stopped: downloads.stopShrinking() }));
+  app.post('/api/downloads/partial/resume', wrap(async (req, res) => res.json(await downloads.resumePartial(req.body.f, showSize))));
   app.delete('/api/downloads/partial', (req, res) => {
     const part = downloads.partials(watchlist.partFiles()).find((p) => p.rel === req.query.f);   // never one still in use
     res.json({ ok: !!part && downloads.remove(part.rel) });
@@ -513,9 +531,9 @@ async function start({ dataDir, port, shell }) {
     if (!await seriesOk(req, req.params.id)) return blocked(res);
     const show = await vod.series(req.params.id);
     const s = shows.get(req.params.id);
-    res.json({ show: s ? shows.pub(s, show) : null, episodes: shows.episodes(show), options: shows.options() });
+    res.json({ show: s ? shows.pub(s, show) : null, episodes: shows.episodes(show), options: shows.options(), sizes: downloads.sizes() });
   }));
-  const showOpts = async (id, b = {}) => ({ monitor: b.monitor, newSeasons: b.newSeasons, specials: b.specials, search: b.search, kids: await wantKids('series', id, b.kids) });
+  const showOpts = async (id, b = {}) => ({ monitor: b.monitor, newSeasons: b.newSeasons, specials: b.specials, size: b.size, search: b.search, kids: await wantKids('series', id, b.kids) });
   app.post('/api/shows', noKids, wrap(async (req, res) => res.json(await shows.add(req.body.id, await showOpts(req.body.id, req.body)))));
   app.put('/api/shows/:id', noKids, wrap(async (req, res) => {
     if (!shows.get(req.params.id)) return res.status(404).json({ error: 'This show is not monitored' });
@@ -523,6 +541,7 @@ async function start({ dataDir, port, shell }) {
   }));
   app.delete('/api/shows/:id', noKids, (req, res) => res.json({ ok: shows.remove(req.params.id) }));
   app.put('/api/shows/:id/kids', noKids, wrap(async (req, res) => res.json(shows.setKids(req.params.id, !!req.body.on))));
+  app.put('/api/shows/:id/size', noKids, wrap(async (req, res) => res.json(shows.setSize(req.params.id, req.body.size))));
   app.put('/api/shows/:id/season/:season', noKids, wrap(async (req, res) => res.json(await shows.setSeason(req.params.id, req.params.season, !!req.body.on))));
   app.put('/api/shows/:id/episode/:ep', noKids, wrap(async (req, res) => res.json(await shows.setEpisode(req.params.id, req.params.ep, !!req.body.on))));
 
@@ -719,6 +738,7 @@ async function start({ dataDir, port, shell }) {
     if (p.tvNewSeasons !== undefined && !(p.tvNewSeasons in NEW_SEASONS)) p.tvNewSeasons = 'all';
     for (const k of ['tvSeasonFolders', 'tvSpecials', 'tvUnmonitorDeleted']) if (p[k] !== undefined) p[k] = !!p[k];
     for (const k of ['tvDir', 'kidsMovieDir', 'kidsTvDir']) if (p[k] !== undefined) p[k] = String(p[k]).trim();
+    if (p.tvSize !== undefined && !SIZES.includes(p.tvSize)) p.tvSize = '';
     if (p.shrinkGB !== undefined) p.shrinkGB = Math.min(100, Math.max(0, +p.shrinkGB || 0));
     if (p.clearTmdbKey) p.tmdbKey = '';
     delete p.clearTmdbKey;

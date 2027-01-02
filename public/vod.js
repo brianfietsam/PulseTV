@@ -177,7 +177,7 @@ function showSheet(title, { poster = '', meta = [], plot = '', actions = [] } = 
   sheetPoster(poster);
   $('#shMeta').textContent = meta.filter(Boolean).join(' · ');
   $('#shActions').replaceChildren(...actions);
-  $('#shKids').replaceChildren();
+  $('#shKids').replaceChildren(); $('#shSize').replaceChildren();
   $('#shPlot').textContent = plot;
   $('#shFacts').replaceChildren(); $('#shBody').replaceChildren();
   $('#sheet').hidden = false;
@@ -346,6 +346,49 @@ async function openMovieSheet(it, meta) {
     ['Category', m.category], ['Your copy', `${m.providerName} (${m.ext.toUpperCase()})`], ['Trailer', trailerLink(m.trailer)]]);
 }
 
+/* ---------- file sizes: for new episodes, and for files you already have ---------- */
+// What "as in Settings" comes down to. sizes: from the server (missing before 2.13.0).
+const sizeDefault = (sizes) => `As in Settings (${sizes.tv === 'original' ? 'original size' : sizes.tv ? sizes.levels[sizes.tv].toLowerCase() : sizes.shrinkGB ? `shrink above ${sizes.shrinkGB} GB` : 'original size'})`;
+// A small form that shrinks files already on disk. scopes: [{ label, body }], body = what to send the server.
+function shrinkPanel(sizes, scopes, close) {
+  const what = el('select', { 'aria-label': 'Which files' }, ...scopes.map((s, i) => el('option', { value: i, textContent: s.label })));
+  const last = prefs.get('shrinkTo', 'medium');
+  const size = el('select', { 'aria-label': 'Make them' }, ...Object.entries(sizes.levels).map(([value, textContent]) => el('option', { value, textContent, selected: value === last })));
+  const sum = el('p', { role: 'status' });
+  const go = el('button', { type: 'button', className: 'solid', textContent: 'start', disabled: true });
+  const n = (k, word = 'file') => `${k} ${word}${k === 1 ? '' : 's'}`;
+  let tok = 0, est = null;
+  const ask = (dry) => api('/api/downloads/shrink', { method: 'POST', body: { ...scopes[what.value].body, size: size.value, dry } });
+  const estimate = async () => {
+    const mine = ++tok;
+    go.disabled = true; est = null;
+    sum.className = 'muted'; sum.textContent = 'Checking how long each file runs… (many files take a little while)';
+    try {
+      const r = await ask(true);
+      if (mine !== tok) return;
+      est = r;
+      const rest = [r.small ? `${n(r.small)} already that small` : '', r.unreadable ? `${n(r.unreadable)} could not be read` : '', r.busy ? `${n(r.busy)} busy` : ''].filter(Boolean).join(' · ');
+      sum.className = '';
+      sum.replaceChildren(r.files ? el('b', { textContent: `${n(r.files)}: ${fmtSize(r.before)} → about ${fmtSize(r.after)}` }) : 'Nothing here to make smaller.', rest ? el('span', { className: 'muted', textContent: ` (${rest})` }) : '');
+      go.disabled = !r.files;
+    } catch (e) { if (mine === tok) { sum.className = 'err'; sum.textContent = e.message; } }
+  };
+  what.onchange = estimate;
+  size.onchange = () => { prefs.set('shrinkTo', size.value); estimate(); };
+  go.onclick = async () => {
+    if (!est || !confirm(`Shrink ${n(est.files)} from ${fmtSize(est.before)} to about ${fmtSize(est.after)}?\n\nEach original is deleted once its smaller copy is ready. This cannot be undone.`)) return;
+    go.disabled = true;
+    try { const r = await ask(false); toast(`${n(r.queued)} waiting to shrink. Follow it under Downloads.`); close(true); }
+    catch (e) { toast(e.message, true); go.disabled = false; }
+  };
+  estimate();
+  return el('div', { className: 'panel monpanel shrinkpanel' },
+    scopes.length > 1 ? el('label', {}, 'Which files', what) : el('b', { textContent: scopes[0].label }),
+    el('label', {}, 'Make them', size), sum,
+    el('p', { className: 'muted', textContent: 'Files are re-encoded to MP4 one at a time in the background, which can take hours for many files. An original is deleted only after its smaller copy has been checked.' }),
+    el('div', { className: 'row' }, go, el('button', { type: 'button', textContent: 'cancel', onclick: () => close(false) })));
+}
+
 /* ---------- downloads ---------- */
 let dlTimer, dlSig = '';
 const DL_ORDER = { downloading: 0, shrinking: 1, queued: 2, 'shrink-queued': 3, failed: 4, done: 5, cancelled: 6 };
@@ -364,6 +407,24 @@ const dlButton = (textContent, fn, className = '') => el('button', { type: 'butt
   try { await fn(); } catch (e) { toast(e.message, true); }
   dlSig = ''; loadDownloads();
 } });
+let dlPanel = null;   // the open "make files smaller" form
+function openShrink(sizes, scopes) {
+  dlPanel = shrinkPanel(sizes, scopes, () => { dlPanel = null; dlSig = ''; loadDownloads(); });
+  $('#dlShrink').replaceChildren(dlPanel);
+  dlPanel.scrollIntoView({ block: 'nearest' });
+}
+// Everything, all shows, all movies, then each show (the two first parts of a name are its folder and the show).
+function shrinkScopes(files) {
+  const shows = new Map(), tops = new Set();
+  for (const f of files) {
+    const [top, name, ...rest] = f.rel.split('/');
+    tops.add(top);
+    if (/^(Kids )?TV Shows$/.test(top) && rest.length) shows.set(`${top}/${name}`, name + (top.startsWith('Kids') ? ' (kids)' : ''));
+  }
+  const all = (label, names) => (names.some((x) => tops.has(x)) ? [{ label, body: { under: names } }] : []);
+  return [...all('All TV shows', ['TV Shows', 'Kids TV Shows']), ...all('All movies', ['Movies', 'Kids Movies']), { label: 'Everything downloaded', body: { under: [''] } },
+    ...[...shows].sort((a, b) => a[1].localeCompare(b[1])).map(([dir, label]) => ({ label, body: { under: [dir] } }))];
+}
 const post = (url, body) => api(url, { method: 'POST', body });
 
 function dlRow(j) {
@@ -436,6 +497,15 @@ function renderDownloads(d, queueList) {
     dlButton('delete', async () => { if (confirm(`Delete the unfinished download of ${f.name}?`)) await api('/api/downloads/partial?f=' + encodeURIComponent(f.rel), { method: 'DELETE' }); }))));
   const url = (f, dl) => (dl ? media : (x) => x)(`/dl?f=${encodeURIComponent(f.rel)}${dl ? '&download=1' : ''}`);   // players get media() in attach()
   const shrinking = new Set(d.jobs.filter((j) => j.status.startsWith('shrink')).map((j) => j.rel.replace(/\\/g, '/')));
+  // Servers before 2.13.0 only shrink one file at a time, to the size in Settings.
+  const canShrink = d.sizes && !Parental.locked(), nShrink = d.jobs.filter((j) => j.status.startsWith('shrink')).length;
+  if (!canShrink) dlPanel = null;
+  if (!dlPanel || !dlPanel.isConnected) {
+    $('#dlShrink').replaceChildren(...(dlPanel ? [dlPanel] : canShrink && d.files.length ? [el('div', { className: 'row' },
+      el('button', { type: 'button', textContent: 'make files smaller…', onclick: () => openShrink(d.sizes, shrinkScopes(d.files)) }))] : []));
+  }
+  $('#dlStopShrink').hidden = !d.sizes || Parental.locked() || nShrink < 2;
+  $('#dlStopShrink').textContent = `stop shrinking (${nShrink})`;
   $('#dlFiles').replaceChildren(...(d.files.length ? d.files.map((f) => el('div', { className: 'item' },
     el('div', { className: 't' }, el('b', { textContent: f.rel.replace(/\.[^.]+$/, '') }), el('div', { className: 'muted', textContent: `${fmtSize(f.size)} · ${stamp(f.mtime)}` })),
     f.playable ? el('button', { type: 'button', className: 'solid', textContent: '▶ play', onclick: () => {
@@ -443,13 +513,19 @@ function renderDownloads(d, queueList) {
       openStage(f.name.replace(/\.[^.]+$/, ''), [el('a', { className: 'btn', href: url(f, true), textContent: 'download' })], url(f));
     } }) : null,
     el('a', { className: 'btn', href: url(f, true), textContent: 'save' }),
-    f.shrinkable && !shrinking.has(f.rel) ? dlButton('shrink', async () => {
+    shrinking.has(f.rel) ? null : canShrink ? el('button', { type: 'button', textContent: 'shrink', title: 'Make this file smaller', onclick: () => openShrink(d.sizes, [{ label: f.name, body: { f: f.rel } }]) })
+    : f.shrinkable && !d.sizes ? dlButton('shrink', async () => {
       if (confirm(`Shrink ${f.name} (${fmtSize(f.size)})?\n\nThe original is replaced by a smaller MP4. This cannot be undone.`)) await post('/api/downloads/shrink', { f: f.rel });
     }) : null,
     f.movie && !Parental.locked() ? el('button', { type: 'button', textContent: 'replace', title: 'Bad quality? Download this or another copy instead', onclick: () => replaceFile(f) }) : null,
     dlButton('delete', async () => { if (confirm('Delete ' + f.name + '?')) await api('/api/downloads/file?f=' + encodeURIComponent(f.rel), { method: 'DELETE' }); })))
     : [el('div', { className: 'muted', textContent: 'Nothing saved yet.' })]));
 }
+$('#dlStopShrink').onclick = async () => {
+  if (!confirm('Stop shrinking? Files not finished yet keep their original size.')) return;
+  try { const r = await post('/api/downloads/shrink/stop'); toast(`Stopped. ${r.stopped} ${r.stopped === 1 ? 'file keeps' : 'files keep'} the original size.`); } catch (e) { toast(e.message, true); }
+  dlSig = ''; loadDownloads();
+};
 $('#dlClear').onclick = async () => { await api('/api/downloads/clear', { method: 'POST' }); loadDownloads(); };
 
 /* ---------- watch in the browser ---------- */
